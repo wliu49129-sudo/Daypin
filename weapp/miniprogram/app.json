@@ -1,0 +1,11 @@
+{
+  "pages": ["pages/home/home"],
+  "window": {
+    "navigationBarTitleText": "山间待办",
+    "navigationBarBackgroundColor": "#d9edff",
+    "navigationBarTextStyle": "black",
+    "backgroundColor": "#eef4fb",
+    "enablePullDownRefresh": true
+  },
+  "sitemapLocation": "sitemap.json"
+}

@@ -1,4 +1,4 @@
-# 山间待办 · Daypin 1.3
+# 山间待办 · Daypin 1.4
 
 面向 Linux 和 Windows 的中英双语桌面待办挂件。按回车快速添加待办，设置提醒，勾选完成后可以在日历里回顾每天做过的事。本地清单无需注册。可选的微信接收功能需本人扫码绑定。
 
@@ -14,7 +14,7 @@ Daypin is a local-first desktop task list for Linux and Windows. Use **⋯ → �
 - **Ubuntu / Debian** — Install the .deb package and search for Daypin. On other Linux desktops, install Python 3 and PyQt5, then run `python3 Daypin-Linux`.
 - **Tasks** — Type a task and press Enter. Use the calendar icon for a reminder, the star for priority, and the circle to mark a task complete. Double-click the task to edit it.
 - **History** — Click Review or press Ctrl+H. Select a date to see completed tasks. Archive completed tasks to keep their history. Deleting a task removes its history entry.
-- **Backup** — Use ⋯ → Open data folder. Quit Daypin before copying tasks.json. There is no cloud sync.
+- **Backup** — Use ⋯ → Open data folder. Quit Daypin before copying tasks.json. Cloud sync is opt-in and requires your own WeChat Mini Program deployment.
 
 [GPL-3.0](LICENSE)
 
@@ -44,9 +44,15 @@ Daypin is a local-first desktop task list for Linux and Windows. Use **⋯ → �
 - 在“⋯”中选择“归档已完成（保留总结）”，可以把已完成事项从清单移走，继续在日历中查看。单独删除事项会同时从总结移除。归档或删除后可用 Ctrl+Shift+Z 撤销最近一次操作。
 - 旧版只记录完成状态。升级时仍在清单中的已完成事项显示在“日期未知”中，不计入任何月份。旧版已删除的数据无法恢复。请退出旧版后再启动新版，之后不要用旧版写入同一份清单。
 
-## 微信添加 / WeChat capture
+## 微信小程序同步 / WeChat Mini Program
 
-1. 选择 **⋯ → 微信 · 绑定**（英文版 **WeChat · Connect**），点击“获取二维码”。需要微信支持 ClawBot，请用自己的微信扫码并在手机上确认。若提示配对码，只在挂件内输入手机显示的数字。不要分享二维码、配对码或凭据。
+在微信中手动录入待办，支持星标、提醒、编辑、完成、删除和完成日历。项目包含本地预览模式。部署自己的云函数后，在电脑打开 **⋯ → 微信小程序同步**，填写 HTTPS 地址和手机上的一次性配对码，确认合并清单和历史。默认关闭。详见[开通和部署指南](weapp/README.md)，或下载独立的小程序项目包。手机界面当前为简体中文。
+
+Open **⋯ → WeChat Mini Program** to pair with your own deployment. Only enable this for an HTTPS service you control. Pairing merges your current and archived tasks with the cloud. The mobile UI is currently in Chinese.
+
+## 微信消息添加 / WeChat capture
+
+1. 选择 **⋯ → 微信消息 · 绑定**（英文版 **WeChat chat · Connect**），点击“获取二维码”。需要微信支持 ClawBot，请用自己的微信扫码并在手机上确认。若提示配对码，只在挂件内输入手机显示的数字。不要分享二维码、配对码或凭据。
 2. 给新绑定的 **ClawBot 私聊会话** 发一条文字，Daypin 会添加一项待办。别在其他机器人或另一台电脑上共用同一绑定。它不读取普通好友对话和群聊，不发送回复，不执行远程命令，也不上传已有清单。
 3. 保持电脑联网、挂件运行，可折叠或最小化。断网会重试，长时间离线不保证补收。请在清单或绑定窗口核对。每条最多 500 个字符，忽略超长消息及非文字内容。
 4. 选择“本机解绑”可停止接收并移除本机凭据。若需撤销微信端授权，请在手机微信内管理。开启“保存登录凭据”后，凭据单独存入数据目录的 private/wechat.session，Linux 使用仅本人可读写的文件，Windows 使用当前用户的 DPAPI。**备份只复制 tasks.json，不要分享 private 目录。**
@@ -58,13 +64,13 @@ Daypin is a local-first desktop task list for Linux and Windows. Use **⋯ → �
 | 明天 09:00 开会 | 以发送时间为基准，电脑本地时间次日 09:00 提醒 |
 | ! 2027-01-15 14:30 提交报告 | 星标并设置指定时间的提醒 |
 
-Open **⋯ → WeChat · Connect → Get QR code**. Scan with your own WeChat account and confirm on your phone. Send one text per task in the dedicated ClawBot chat. Try `Tomorrow 09:00 Team meeting` or `! Buy milk`. Keep Daypin running and online. No outgoing replies or cloud sync. Disconnect locally in the same menu. Never share the QR code or your private session file.
+Open **⋯ → WeChat chat · Connect → Get QR code**. Scan with your own WeChat account and confirm on your phone. Send one text per task in the dedicated ClawBot chat. Try `Tomorrow 09:00 Team meeting` or `! Buy milk`. Keep Daypin running and online. This chat feature does not send replies. Disconnect locally in the same menu. Never share the QR code or your private session file.
 
 采用腾讯公开的 [iLink 协议](https://github.com/Tencent/openclaw-weixin/blob/main/docs/protocol.md)，仅接收本人发给该机器人的消息。二维码在本机由 Segno 1.6.6 生成，见 [Segno 许可](segno/LICENSE)。
 
 ## 数据和备份
 
-在“⋯”菜单选择“打开数据文件夹”。退出应用后复制 tasks.json 即可备份。要在另一台电脑恢复，请先退出两边的应用，备份目标清单，再将文件放入目标数据目录。替换文件会覆盖原清单，不会合并。没有云同步。
+在“⋯”菜单选择“打开数据文件夹”。退出应用后复制 tasks.json 即可备份。要在另一台电脑恢复，请先退出两边的应用，备份目标清单，再将文件放入目标数据目录。替换文件会覆盖原清单，不会合并。启用小程序同步后，请先断开同步再恢复旧备份。
 
 - Linux 默认位于 ~/.local/share/daypin/tasks.json，遵循 XDG_DATA_HOME。
 - Windows 默认位于 %LOCALAPPDATA%\Daypin\tasks.json。

@@ -134,7 +134,10 @@ def session_file():
 
 
 def store_session(account):
-    file = session_file()
+    store_private(session_file(), account)
+
+
+def store_private(file, account):
     data = protect(json.dumps(account).encode(), True)
     file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=file.parent, delete=False) as f:
@@ -443,6 +446,7 @@ class WeChat(QObject):
             w.tasks = tasks
             w.cfg["wechat_seen"] = cfg["wechat_seen"]
             w.render()
+            w.cloud.kick()
             self.last_added = datetime.now().strftime("%H:%M")
         cursor = data.get("get_updates_buf")
         if cursor and isinstance(cursor, str) and cursor != self.account["cursor"]:

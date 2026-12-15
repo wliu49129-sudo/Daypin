@@ -40,6 +40,7 @@ import storage as db
 from review import Review
 from language import Text
 from wechat import WeChat
+from clouds import CloudSync
 from art import LIGHT, DARK, BLUE, logo, landscape, symbol
 
 APP = "山间待办"
@@ -333,6 +334,7 @@ class Widget(QWidget):
         self.tray.messageClicked.connect(self.reveal)
         if QSystemTrayIcon.isSystemTrayAvailable():
             self.tray.show()
+        self.cloud = CloudSync(self)
         self.wechat = WeChat(self)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
@@ -482,6 +484,7 @@ class Widget(QWidget):
 
     def closeEvent(self, e):
         if self.save():
+            self.cloud.stop()
             self.wechat.stop()
             self.tray.hide()
             e.accept()
@@ -651,7 +654,8 @@ class Widget(QWidget):
 
     def changed(self):
         self.render()
-        self.save()
+        if self.save():
+            self.cloud.kick()
 
     def toggle(self, obj, key):
         if key == "done":
@@ -778,7 +782,9 @@ class Widget(QWidget):
         m.addSeparator()
         check(m, self.t("始终置顶"), self.cfg["pin"], self.pin)
         check(m, self.t("深色模式"), self.cfg["dark"], self.theme)
-        wxname = "WeChat" if self.t.english else "微信"
+        sync_name = "WeChat Mini Program" if self.t.english else "微信小程序同步"
+        m.addAction(sync_name, self.cloud.show)
+        wxname = "WeChat chat" if self.t.english else "微信消息"
         wxstatus = {
             "connected": ("已连接", "Connected"),
             "expired": ("请重新绑定", "Reconnect"),

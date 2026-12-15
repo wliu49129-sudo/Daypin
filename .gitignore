@@ -13,3 +13,6 @@ daypin.lock
 private/
 *.session
 tasks-*.json
+
+project.private.config.json
+node_modules/

@@ -1,0 +1,84 @@
+<view class="screen {{night?'night':''}}">
+  <view class="hero">
+    <image class="land" src="/assets/{{night?'night':'day'}}.png" mode="scaleToFill"/>
+    <view class="top flex">
+      <image class="icon" src="/assets/calendar.png"/><text>{{date}}</text>
+      <view class="switch" bindtap="review">{{review?'‹ 待办':'总结 ›'}}</view>
+      <view class="spacer"></view>
+      <view class="mode" bindtap="dark" aria-label="切换主题">{{night?'☀':'☾'}}</view>
+    </view>
+    <view class="title">{{review?'完成日历':'我的待办'}}</view>
+    <view class="subtitle" wx:if="{{review}}">共完成 {{history.length}} 项</view>
+    <view class="subtitle" wx:elif="{{total}}">已完成  {{finished.length}} / {{total}}</view>
+    <view class="subtitle" wx:else>今天想做点什么？</view>
+    <view class="track" wx:if="{{!review}}"><view class="bar" style="width:{{percent}}%"></view></view>
+  </view>
+  <view class="content">
+    <block wx:if="{{!review}}">
+      <view class="flex composer">
+        <input class="spacer" placeholder="添加待办…" maxlength="500" value="{{draft}}" disabled="{{busy}}" confirm-type="done" bindinput="type" bindconfirm="add"/>
+        <view class="hit" bindtap="edit" aria-label="添加带提醒的待办"><image class="icon" src="/assets/calendar.png"/></view>
+        <view class="plus" bindtap="add" aria-label="添加">＋</view>
+      </view>
+      <view wx:for="{{pending}}" wx:key="id" class="flex row">
+        <view class="hit" data-id="{{item.id}}" data-key="done" bindtap="toggle" aria-label="标为完成"><view class="circle"></view></view>
+        <view class="spacer" data-id="{{item.id}}" bindtap="edit">
+          <view>{{item.text}}</view>
+          <view class="flex due {{item.late?'late':''}}" wx:if="{{item.due}}"><image class="clock" src="/assets/clock.png"/>{{item.late?'已到期  ':''}}{{item.time}}</view>
+        </view>
+        <view class="hit" data-id="{{item.id}}" data-key="star" bindtap="toggle" aria-label="星标置前"><image class="star" src="/assets/{{item.star?'favorite':'star'}}.png"/></view>
+        <view class="hit dots" data-id="{{item.id}}" bindtap="edit" aria-label="编辑或删除">•••</view>
+      </view>
+      <view class="empty" wx:if="{{!pending.length}}">
+        <view class="mark">✓</view>{{total?'全部完成啦':'还没有待办'}}
+        <view class="hint">{{total?'休息一下吧':'在上方输入内容，点加号添加'}}</view>
+      </view>
+      <view class="fold" wx:if="{{finished.length}}" bindtap="fold">{{open?'⌄':'›'}}　已完成  {{finished.length}}</view>
+      <block wx:if="{{open}}">
+        <view wx:for="{{finished}}" wx:key="id" class="flex row finished">
+          <view class="hit" data-id="{{item.id}}" data-key="done" bindtap="toggle" aria-label="恢复"><view class="circle checked">✓</view></view>
+          <view class="spacer strike" bindtap="edit" data-id="{{item.id}}">{{item.text}}</view>
+          <view class="hit dots" data-id="{{item.id}}" bindtap="edit">•••</view>
+        </view>
+      </block>
+    </block>
+    <block wx:else>
+      <view class="flex month">
+        <view class="hit" bindtap="shift" data-step="-1">‹</view><view class="spacer">{{month}}</view><view class="hit" bindtap="shift" data-step="1">›</view>
+        <view class="switch" bindtap="select" data-date="">整月</view>
+        <view class="switch" bindtap="select" data-date="today">今天</view>
+      </view>
+      <view class="grid">
+        <view wx:for="{{weeks}}" wx:key="*this" class="week">{{item}}</view>
+        <view wx:for="{{cells}}" wx:key="date" class="cell {{item.count?'has':''}} {{item.today?'today':''}} {{selected===item.date?'chosen':''}}" bindtap="select" data-date="{{item.date}}">
+          {{item.n}}<view wx:if="{{item.count}}" class="dot"></view>
+        </view>
+      </view>
+      <view class="flex fold"><view class="spacer">{{selected==='unknown'?'日期未知':selected||month}} · 完成 {{history.length}} 项</view>
+        <text wx:if="{{unknown}}" data-date="unknown" bindtap="select">日期未知 ({{unknown}})</text>
+      </view>
+      <view wx:if="{{!history.length}}" class="hint">暂无完成记录</view>
+      <view wx:for="{{history}}" wx:key="id" class="row flex">
+        <view class="circle checked">✓</view>
+        <view class="spacer">{{item.text}}<view class="hint">{{item.when}}{{item.archived?' · 已归档':''}}</view></view>
+      </view>
+    </block>
+  </view>
+  <view class="foot flex">
+    <view class="spacer" bindtap="refresh"><text class="light {{preview?'demo':''}}"></text>{{state}}</view>
+    <view bindtap="pair" class="connect">{{linked?'管理电脑':'连接电脑'}}  ›</view>
+  </view>
+  <view wx:if="{{edit}}" class="overlay" bindtap="close"></view>
+  <view wx:if="{{edit}}" class="sheet">
+    <view class="flex sheetTitle"><view class="spacer">{{edit.id?'编辑待办':'添加待办'}}</view><view bindtap="close" class="hint">取消</view></view>
+    <input class="field" placeholder="待办内容" value="{{edit.text}}" maxlength="500" data-key="text" bindinput="change"/>
+    <view class="flex option"><view class="spacer">定时提醒</view><switch checked="{{edit.enabled}}" color="#3877ef" data-key="enabled" bindchange="change"/></view>
+    <view class="flex" wx:if="{{edit.enabled}}">
+      <picker class="field spacer" mode="date" value="{{edit.date}}" data-key="date" bindchange="change">{{edit.date}}</picker>
+      <picker class="field spacer" mode="time" value="{{edit.time}}" data-key="time" bindchange="change">{{edit.time}}</picker>
+    </view>
+    <view class="hint" wx:if="{{edit.enabled}}">由电脑挂件按电脑本地时间提醒</view>
+    <view class="flex option"><view class="spacer">星标置前</view><switch checked="{{edit.star}}" color="#3877ef" data-key="star" bindchange="change"/></view>
+    <view class="flex actions"><view wx:if="{{edit.id}}" class="late" bindtap="remove">删除</view><view class="spacer"></view><view class="save" bindtap="save">{{busy?'保存中…':'保存'}}</view></view>
+  </view>
+</view>
