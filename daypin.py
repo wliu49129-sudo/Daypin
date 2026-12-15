@@ -1,0 +1,848 @@
+#!/usr/bin/env python3
+"""Daypin | 山间待办"""
+
+from pathlib import Path
+import re
+import sys
+from datetime import datetime, date
+from PyQt5.QtCore import Qt, QSize, QPoint, QRectF, QTimer, QDateTime, QLocale, QLockFile, QUrl
+from PyQt5.QtGui import (
+    QPainter,
+    QPainterPath,
+    QFont,
+    QFontDatabase,
+    QIcon,
+    QColor,
+    QDesktopServices,
+    QKeySequence,
+)
+from PyQt5.QtWidgets import (
+    QApplication,
+    QWidget,
+    QVBoxLayout,
+    QHBoxLayout,
+    QFrame,
+    QLabel,
+    QLineEdit,
+    QToolButton,
+    QPushButton,
+    QScrollArea,
+    QMenu,
+    QDialog,
+    QCheckBox,
+    QDateTimeEdit,
+    QMessageBox,
+    QSizePolicy,
+    QShortcut,
+    QSystemTrayIcon,
+)
+import storage as db
+from review import Review
+from art import LIGHT, DARK, BLUE, logo, landscape, symbol
+
+APP = "山间待办"
+FORMAT = "%Y-%m-%d %H:%M"
+
+
+def layout(widget, vertical=False, margins=(0, 0, 0, 0), gap=0):
+    box = (QVBoxLayout if vertical else QHBoxLayout)(widget)
+    box.setContentsMargins(*margins)
+    box.setSpacing(gap)
+    return box
+
+
+def label(text, color, size=14, bold=False):
+    item = QLabel(text)
+    item.setTextFormat(Qt.PlainText)
+    item.setStyleSheet("color:" + color + ";background:transparent;")
+    font = QFont(QApplication.font())
+    font.setPixelSize(size)
+    font.setBold(bold)
+    item.setFont(font)
+    return item
+
+
+def button(icon, color, tip, func, size=19, box=30):
+    b = QToolButton()
+    b.setIcon(symbol(icon, color, size))
+    b.setIconSize(QSize(size, size))
+    b.setToolTip(tip)
+    b.setAccessibleName(tip)
+    b.setFixedSize(box, box)
+    b.setCursor(Qt.PointingHandCursor)
+    b.clicked.connect(lambda checked=False: func())
+    return b
+
+
+def date_text(due):
+    d = datetime.strptime(due, FORMAT)
+    delta = (d.date() - datetime.now().date()).days
+    day = {0: "今天", 1: "明天", -1: "昨天"}.get(
+        delta, d.strftime("%m月%d日" if d.year == datetime.now().year else "%Y年%m月%d日")
+    )
+    return day + " " + due[-5:]
+
+
+class Banner(QWidget):
+    def __init__(self, w):
+        super().__init__()
+        self.w = w
+        self.drag = None
+        self.setFixedHeight(144)
+        self.setToolTip("拖动可移动挂件，双击可折叠")
+        self.mode = QToolButton(self)
+        self.mode.setCursor(Qt.PointingHandCursor)
+        self.mode.clicked.connect(w.switch_review)
+        self.tools = QWidget(self)
+        self.bar = layout(self.tools, gap=1)
+        self.tools.setFixedSize(125, 32)
+        self.tools.setToolTip("")
+        self.buttons()
+
+    def buttons(self):
+        w = self.w
+        while self.bar.count():
+            self.bar.takeAt(0).widget().deleteLater()
+        self.mode.setVisible(not w.small)
+        self.mode.setText("‹  返回待办" if w.reviewing else "总结 ›")
+        self.mode.setToolTip("切换完成日历（Ctrl+H）")
+        self.mode.setGeometry(18 if w.reviewing else 141, 14, 90 if w.reviewing else 51, 27)
+        self.mode.setStyleSheet(
+            f"QToolButton {{color:{w.accent};background:rgba(255,255,255,{28 if w.cfg['dark'] else 176});font-size:13px;font-weight:bold;border-radius:9px;}} QToolButton:hover {{background:{w.tint};}}"
+        )
+        pin = w.cfg["pin"]
+        self.bar.addWidget(
+            button(
+                "pinned" if pin else "pin",
+                w.accent if pin else w.muted,
+                "取消置顶" if pin else "始终置顶",
+                w.pin,
+            )
+        )
+        self.bar.addWidget(
+            button("down" if w.small else "up", w.muted, "展开" if w.small else "折叠", w.fold, 17)
+        )
+        self.bar.addWidget(button("dots", w.muted, "更多设置", w.menu, 18))
+        self.bar.addWidget(button("close", w.muted, "退出挂件", w.close, 16))
+        self.update()
+
+    def resizeEvent(self, e):
+        self.tools.move(self.width() - 137, 12)
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            handle = self.w.windowHandle()
+            if handle and hasattr(handle, "startSystemMove") and handle.startSystemMove():
+                return
+            self.drag = e.globalPos() - self.w.pos()
+
+    def mouseMoveEvent(self, e):
+        if e.buttons() & Qt.LeftButton and self.drag is not None:
+            self.w.move(e.globalPos() - self.drag)
+
+    def mouseReleaseEvent(self, e):
+        self.drag = None
+
+    def mouseDoubleClickEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            self.w.fold()
+
+    def paintEvent(self, e):
+        w = self.w
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        clip = QPainterPath()
+        clip.addRoundedRect(
+            QRectF(0, 0, self.width(), self.height() + (0 if w.small else 22)), 18, 18
+        )
+        p.setClipPath(clip)
+        if w.small:
+            p.fillRect(self.rect(), QColor("#243957" if w.cfg["dark"] else "#e1efff"))
+        else:
+            p.save()
+            p.scale(1, self.height() / 144)
+            landscape(p, self.width(), w.cfg["dark"])
+            p.restore()
+        dt = datetime.now()
+        n = len(w.tasks)
+        done = sum(t["done"] for t in w.tasks)
+
+        def draw(x, y, s, size, color, bold=False):
+            font = QFont(self.font())
+            font.setBold(bold)
+            font.setPixelSize(size)
+            p.setFont(font)
+            p.setPen(QColor(color))
+            p.drawText(x, y, s)
+
+        if w.small:
+            draw(18, 34, "我的待办", 17, w.ink, True)
+            draw(
+                103,
+                34,
+                f"{n - done} 项待办" if done < n else "全部完成" if n else "暂无待办",
+                13,
+                w.accent,
+            )
+            return
+        if w.reviewing:
+            draw(22, 70, "完成日历", 24, w.ink, True)
+            draw(23, 95, w.review.summary, 13, w.accent)
+            return
+        symbol("calendar", w.muted, 16).paint(p, 23, 20, 16, 16)
+        draw(43, 33, f"{dt.month}月{dt.day}日  周" + "一二三四五六日"[dt.weekday()], 13, w.muted)
+        draw(22, 76, "我的待办", 27, w.ink, True)
+        draw(24, 104, f"已完成  {done} / {n}" if n else "今天想做点什么？", 13, w.accent)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#c9ddf4" if not w.cfg["dark"] else "#546888"))
+        p.drawRoundedRect(QRectF(24, 116, 126, 5), 2.5, 2.5)
+        if done:
+            p.setBrush(QColor(w.accent))
+            p.drawRoundedRect(QRectF(24, 116, max(5, 126 * done / n), 5), 2.5, 2.5)
+
+
+class Grip(QWidget):
+    def __init__(self, w):
+        super().__init__(w)
+        self.setCursor(Qt.SizeFDiagCursor)
+        self.setToolTip("拖动调整大小")
+        self.setFixedSize(20, 20)
+        self.w = w
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        symbol("grip", self.w.dim, 15).paint(p, 0, 0, 15, 15)
+
+    def mousePressEvent(self, e):
+        self.origin = e.globalPos()
+        self.start = self.w.size()
+
+    def mouseMoveEvent(self, e):
+        if e.buttons() & Qt.LeftButton:
+            delta = e.globalPos() - self.origin
+            self.w.resize(self.start + QSize(delta.x(), delta.y()))
+
+
+class TaskLabel(QLabel):
+    def __init__(self, w, t):
+        super().__init__()
+        self.setTextFormat(Qt.PlainText)
+        self.setText(re.sub(r"(\S{12})(?=\S)", r"\1" + chr(8203), t["text"]))
+        self.setWordWrap(True)
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.setToolTip("双击编辑")
+        self.setStyleSheet("color:" + (w.dim if t["done"] else w.ink) + ";")
+        font = QFont(w.font())
+        font.setPixelSize(15)
+        font.setStrikeOut(t["done"])
+        self.setFont(font)
+        self.edit = lambda: w.edit(t)
+
+    def mouseDoubleClickEvent(self, e):
+        self.edit()
+
+
+class Widget(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.cfg, self.tasks, self.archive = db.read()
+        self.reviewing = False
+        self.review = Review(self)
+        self.list_position = 0
+        self.setWindowTitle(APP)
+        self.setWindowFlags(
+            Qt.Window
+            | Qt.FramelessWindowHint
+            | (Qt.WindowStaysOnTopHint if self.cfg["pin"] else Qt.Widget)
+        )
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setMinimumSize(348, 344)
+        self.small = False
+        self.undo = None
+        self.minute = None
+        self.saving = False
+        self.setWindowOpacity(max(0.5, min(1, self.cfg["opacity"] / 100)))
+        self.debounce = QTimer(self)
+        self.debounce.setSingleShot(True)
+        self.debounce.timeout.connect(self.save)
+        self.style_ui()
+        outer = layout(self, True, (7, 7, 7, 7))
+        self.banner = Banner(self)
+        outer.addWidget(self.banner)
+        self.body = QWidget()
+        outer.addWidget(self.body, 1)
+        body = layout(self.body, True, (15, 15, 15, 10), 7)
+        self.composer = QFrame()
+        self.composer.setObjectName("composer")
+        self.composer.setFixedHeight(46)
+        add = layout(self.composer, margins=(14, 0, 7, 0), gap=3)
+        self.entry = QLineEdit()
+        self.entry.setMaxLength(500)
+        self.entry.setAttribute(Qt.WA_InputMethodEnabled)
+        self.entry.setPlaceholderText("添加待办…")
+        self.entry.setAccessibleName("新待办")
+        self.entry.returnPressed.connect(self.add)
+        add.addWidget(self.entry, 1)
+        self.schedule = button(
+            "calendar", self.muted, "添加带提醒的待办", lambda: self.edit(None), 18
+        )
+        add.addWidget(self.schedule)
+        self.plus = button("plus", "white", "添加（Enter）", self.add, 20, 32)
+        self.plus.setObjectName("add")
+        add.addWidget(self.plus)
+        body.addWidget(self.composer)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.NoFrame)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.scroll.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
+        body.addWidget(self.scroll, 1)
+        self.notice = QPushButton()
+        self.notice.setCursor(Qt.PointingHandCursor)
+        self.notice.clicked.connect(self.undo_delete)
+        self.notice.hide()
+        body.addWidget(self.notice)
+        self.grip = Grip(self)
+        self.grip.raise_()
+        self.render()
+        self.resize(max(348, min(self.cfg["width"], 1200)), max(344, min(self.cfg["height"], 1600)))
+        self.reposition()
+        self.tray = QSystemTrayIcon(self.windowIcon(), self)
+        self.tray.setToolTip(APP)
+        traymenu = QMenu(self)
+        traymenu.addAction("显示待办", self.reveal)
+        traymenu.addAction("退出", self.close)
+        self.tray.setContextMenu(traymenu)
+        self.tray.activated.connect(
+            lambda reason: self.reveal()
+            if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick)
+            else None
+        )
+        self.tray.messageClicked.connect(self.reveal)
+        if QSystemTrayIcon.isSystemTrayAvailable():
+            self.tray.show()
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.tick)
+        self.timer.start(3000)
+        QTimer.singleShot(0, self.tick)
+        self.entry.setFocus()
+        for seq, fn in [
+            ("Ctrl+N", self.focus_add),
+            ("Ctrl+H", self.switch_review),
+            ("Esc", lambda: self.switch_review() if self.reviewing else None),
+            ("Ctrl+P", self.pin),
+            ("Ctrl+Q", self.close),
+            ("Ctrl+Shift+Z", self.undo_delete),
+        ]:
+            QShortcut(QKeySequence(seq), self, activated=fn)
+
+    def reposition(self):
+        x, y = self.cfg["x"], self.cfg["y"]
+        screen = QApplication.screenAt(QPoint(x, y)) if None not in (x, y) else None
+        rect = (screen or QApplication.primaryScreen()).availableGeometry()
+        self.resize(min(self.width(), rect.width()), min(self.height(), rect.height()))
+        if not screen:
+            x, y = rect.right() - self.width() - 24, rect.top() + 38
+        self.move(
+            max(rect.left(), min(x, rect.right() - self.width() + 1)),
+            max(rect.top(), min(y, rect.bottom() - self.height() + 1)),
+        )
+
+    def style_ui(self):
+        (
+            self.bg,
+            self.ink,
+            self.muted,
+            self.dim,
+            self.line,
+            self.soft,
+            self.accent,
+            self.tint,
+            self.warn,
+        ) = DARK if self.cfg["dark"] else LIGHT
+        self.setStyleSheet(f"""
+        QWidget {{color:{self.ink};background:transparent;}}
+        QFrame#composer {{background:{self.soft};border:1px solid {self.line};border-radius:12px;}}
+        QCheckBox::indicator {{width:14px;height:14px;border:1px solid {self.dim};border-radius:4px;background:{self.soft};}}
+        QCheckBox::indicator:checked {{background:{BLUE};border:3px solid {self.tint};width:10px;height:10px;}}
+        QLineEdit {{border:none;selection-background-color:{BLUE};selection-color:white;}}
+        QToolButton {{border:0;border-radius:8px;}}
+        QToolButton:hover {{background:{self.tint};}}
+        QToolButton#add,QPushButton#ok {{background:{BLUE};color:white;}}
+        QToolButton#add:hover,QPushButton#ok:hover {{background:#205ccf;}}
+        QFrame#row {{border-bottom:1px solid {self.line};}}
+        QPushButton,QDateTimeEdit,QDialog QLineEdit {{background:{self.soft};border:1px solid {self.line};
+            border-radius:7px;padding:6px 10px;}}
+        QPushButton:hover {{background:{self.tint};}}
+        QPushButton#fold {{background:transparent;border:0;text-align:left;padding:4px;color:{self.muted};}}
+        QDialog,QMenu,QCalendarWidget QWidget,QCalendarWidget QAbstractItemView,QToolTip {{
+            background:{self.bg};color:{self.ink};}}
+        QMenu,QToolTip {{border:1px solid {self.line};padding:5px;}}
+        QMenu::item {{padding:7px 24px;border-radius:5px;}}
+        QMenu::item:selected {{background:{self.tint};}}
+        QMenu::separator {{height:1px;background:{self.line};margin:4px;}}
+        QScrollBar:vertical {{width:5px;background:transparent;}}
+        QScrollBar::handle:vertical {{background:{self.dim};border-radius:2px;min-height:24px;}}
+        QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical {{height:0;}}
+        """)
+        if hasattr(self, "banner"):
+            self.banner.buttons()
+            self.schedule.setIcon(symbol("calendar", self.muted, 18))
+            self.render()
+            self.update()
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        for i in range(7, 0, -1):
+            p.setBrush(QColor(11, 30, 60, 3 + (7 - i) * 2))
+            p.drawRoundedRect(
+                QRectF(7 - i, 8 - i, self.width() - 14 + 2 * i, self.height() - 15 + 2 * i),
+                18 + i,
+                18 + i,
+            )
+        p.setBrush(QColor(self.bg))
+        p.drawRoundedRect(QRectF(self.rect().adjusted(7, 7, -7, -7)), 18, 18)
+
+    def resizeEvent(self, e):
+        self.grip.move(self.width() - 28, self.height() - 28)
+        self.debounce.start(400)
+
+    def moveEvent(self, e):
+        self.debounce.start(400)
+
+    def save(self):
+        if self.saving:
+            return False
+        self.saving = True
+        try:
+            if not self.isMinimized():
+                self.cfg.update(x=self.x(), y=self.y(), width=self.width())
+            if not self.small:
+                self.cfg["height"] = self.height()
+            db.save(self.cfg, self.tasks, self.archive)
+            return True
+        except OSError as error:
+            QMessageBox.critical(self, APP, "本次修改未保存，请检查磁盘及权限。\n" + str(error))
+            return False
+        finally:
+            self.saving = False
+
+    def closeEvent(self, e):
+        if self.save():
+            self.tray.hide()
+            e.accept()
+            QApplication.quit()
+        else:
+            e.ignore()
+
+    def reveal(self):
+        if self.small:
+            self.fold()
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def focus_add(self):
+        self.reveal()
+        if self.reviewing:
+            self.switch_review()
+        self.entry.setFocus()
+
+    def switch_review(self):
+        if self.small:
+            self.fold()
+        self.reviewing = not self.reviewing
+        self.banner.setFixedHeight(110 if self.reviewing else 144)
+        self.composer.setVisible(not self.reviewing)
+        self.banner.buttons()
+        if self.reviewing:
+            self.list_position = self.scroll.verticalScrollBar().value()
+            self.review.month = date.today().replace(day=1)
+            self.review.select()
+        else:
+            self.render()
+            self.scroll.verticalScrollBar().setValue(self.list_position)
+            self.entry.setFocus()
+
+    def pin(self):
+        self.cfg["pin"] = not self.cfg["pin"]
+        self.setWindowFlag(Qt.WindowStaysOnTopHint, self.cfg["pin"])
+        self.show()
+        self.banner.buttons()
+        self.save()
+
+    def fold(self):
+        if self.small:
+            self.small = False
+            self.setMaximumHeight(16777215)
+            self.setMinimumHeight(344)
+            self.banner.setFixedHeight(110 if self.reviewing else 144)
+            self.body.show()
+            self.grip.show()
+            self.resize(self.width(), self.cfg["height"])
+            self.cfg.update(x=self.x(), y=self.y())
+            self.reposition()
+        else:
+            self.cfg["height"] = self.height()
+            self.small = True
+            self.body.hide()
+            self.grip.hide()
+            self.banner.setFixedHeight(56)
+            self.setFixedHeight(70)
+        self.banner.buttons()
+
+    def row(self, t):
+        row = QFrame()
+        row.setObjectName("row")
+        box = layout(row, margins=(0, 10, 0, 10), gap=4)
+        done = t["done"]
+        box.addWidget(
+            button(
+                "check" if done else "circle",
+                self.accent if done else self.dim,
+                "恢复待办" if done else "标记完成",
+                lambda: self.toggle(t, "done"),
+                21,
+                32,
+            )
+        )
+        info = layout(None, True, gap=3)
+        info.addWidget(TaskLabel(self, t))
+        if t["due"] and not done:
+            late = t["due"] <= datetime.now().strftime(FORMAT)
+            color = self.warn if late else self.accent
+            text = ("已到期  " if late else "") + date_text(t["due"])
+            due = QPushButton(" " + text)
+            due.setIcon(symbol("clock", color, 13))
+            due.setIconSize(QSize(13, 13))
+            due.setStyleSheet(
+                f"border:0;background:transparent;padding:0;color:{color};font-size:12px"
+            )
+            due.setCursor(Qt.PointingHandCursor)
+            due.clicked.connect(lambda: self.edit(t))
+            info.addWidget(due, 0, Qt.AlignLeft)
+        box.addLayout(info, 1)
+        if not done:
+            box.addWidget(
+                button(
+                    "favorite" if t["star"] else "star",
+                    "#f5ad32" if t["star"] else self.dim,
+                    "取消星标" if t["star"] else "星标置前",
+                    lambda: self.toggle(t, "star"),
+                    18,
+                    27,
+                )
+            )
+        more = button("dots", self.dim, "编辑或删除", lambda: self.actions(t, more), 16, 26)
+        box.addWidget(more)
+        return row
+
+    def render(self):
+        self.banner.update()
+        before = self.scroll.verticalScrollBar().value()
+        if self.reviewing:
+            self.replace_content(self.review.build(), before)
+            return
+        content = QWidget()
+        box = layout(content, True)
+        ordered = db.order(self.tasks)
+        todo = [t for t in ordered if not t["done"]]
+        done = [t for t in ordered if t["done"]]
+        self.rows = {}
+        for t in todo:
+            self.rows[id(t)] = self.row(t)
+            box.addWidget(self.rows[id(t)])
+        if not todo:
+            box.addStretch()
+            pic = QLabel()
+            pic.setPixmap(symbol("check" if done else "calendar", self.accent, 38).pixmap(38, 38))
+            box.addWidget(pic, 0, Qt.AlignHCenter)
+            box.addSpacing(10)
+            box.addWidget(
+                label("全部完成啦" if done else "还没有待办", self.ink, 16, True),
+                0,
+                Qt.AlignHCenter,
+            )
+            box.addSpacing(5)
+            box.addWidget(
+                label("休息一下吧" if done else "在上方输入内容，按回车添加", self.muted, 13),
+                0,
+                Qt.AlignHCenter,
+            )
+            box.addSpacing(10)
+        if done:
+            box.addSpacing(9)
+            fold = QPushButton(f"  已完成  {len(done)}")
+            fold.setObjectName("fold")
+            fold.setIcon(symbol("down" if self.cfg["expanded"] else "right", self.muted, 14))
+            fold.setCursor(Qt.PointingHandCursor)
+            fold.clicked.connect(lambda: self.toggle(self.cfg, "expanded"))
+            box.addWidget(fold)
+            if self.cfg["expanded"]:
+                for t in done:
+                    box.addWidget(self.row(t))
+        box.addStretch()
+        self.replace_content(content, before)
+
+    def replace_content(self, content, before):
+        old = self.scroll.takeWidget()
+        if old:
+            old.deleteLater()
+        self.scroll.setWidget(content)
+        self.scroll.verticalScrollBar().setValue(before)
+
+    def changed(self):
+        self.render()
+        self.save()
+
+    def toggle(self, obj, key):
+        if key == "done":
+            db.toggle_done(obj)
+        else:
+            obj[key] = not obj[key]
+        self.changed()
+
+    def add(self):
+        text = self.entry.text().strip()
+        if text:
+            new = db.task(text)
+            self.tasks.insert(0, new)
+            self.entry.clear()
+            self.changed()
+            self.scroll.ensureWidgetVisible(self.rows[id(new)], 0, 8)
+        self.entry.setFocus()
+
+    def actions(self, t, b):
+        menu = QMenu(self)
+        edit = menu.addAction("编辑 / 提醒")
+        delete = menu.addAction("删除并移出总结" if t["done"] else "删除")
+        action = menu.exec_(b.mapToGlobal(QPoint(0, b.height())))
+        menu.deleteLater()
+        if action == edit:
+            self.edit(t)
+        elif action == delete:
+            self.remove([t])
+
+    def remove(self, items, archive=False):
+        ids = {id(t) for t in items}
+        self.undo = [(i, t) for i, t in enumerate(self.tasks) if id(t) in ids]
+        self.tasks = [t for t in self.tasks if id(t) not in ids]
+        if archive:
+            self.archive.extend(items)
+        self.notice.setText(f"{'已归档' if archive else '已删除'} {len(items)} 项    ·    撤销")
+        self.notice.show()
+        QTimer.singleShot(
+            7000, lambda current=self.undo: self.notice.hide() if self.undo is current else None
+        )
+        self.changed()
+
+    def undo_delete(self):
+        if self.undo:
+            ids = {id(t) for _, t in self.undo}
+            self.archive = [t for t in self.archive if id(t) not in ids]
+            for i, t in self.undo:
+                self.tasks.insert(i, t)
+            self.undo = None
+            self.notice.hide()
+            self.changed()
+
+    def edit(self, t):
+        d = QDialog(self)
+        d.setWindowTitle("编辑待办" if t else "添加待办")
+        d.setMinimumWidth(334)
+        v = layout(d, True, (18, 18, 18, 18), 12)
+        text = QLineEdit(t["text"] if t else self.entry.text())
+        text.setMaxLength(500)
+        text.setPlaceholderText("待办内容")
+        v.addWidget(text)
+        enabled = QCheckBox("定时提醒")
+        enabled.setChecked(not t or bool(t["due"]))
+        v.addWidget(enabled)
+        when = QDateTimeEdit()
+        when.setDisplayFormat("yyyy-MM-dd   HH:mm")
+        when.setCalendarPopup(True)
+        when.setDateTime(
+            QDateTime.fromString(t["due"], "yyyy-MM-dd HH:mm")
+            if t and t["due"]
+            else QDateTime.currentDateTime().addSecs(3600)
+        )
+        when.setEnabled(enabled.isChecked())
+        enabled.toggled.connect(when.setEnabled)
+        v.addWidget(when)
+        v.addWidget(label("挂件运行时提醒，退出后下次启动时补提醒。", self.muted, 12))
+        star = QCheckBox("星标置前")
+        star.setChecked(bool(t and t["star"]))
+        v.addWidget(star)
+        bottom = layout(None, gap=8)
+        bottom.addStretch()
+        cancel = QPushButton("取消")
+        cancel.clicked.connect(d.reject)
+        ok = QPushButton("保存")
+        ok.setObjectName("ok")
+        ok.setDefault(True)
+        ok.setEnabled(bool(text.text().strip()))
+        text.textChanged.connect(lambda s: ok.setEnabled(bool(s.strip())))
+        ok.clicked.connect(d.accept)
+        bottom.addWidget(cancel)
+        bottom.addWidget(ok)
+        v.addLayout(bottom)
+        if d.exec_() == QDialog.Accepted:
+            due = when.dateTime().toString("yyyy-MM-dd HH:mm") if enabled.isChecked() else None
+            if not t:
+                t = db.task("")
+                self.entry.clear()
+                self.tasks.insert(0, t)
+            if due != t["due"]:
+                t["notified"] = False
+            t.update(text=text.text().strip(), due=due, star=star.isChecked())
+            self.changed()
+        d.deleteLater()
+
+    def menu(self):
+        m = QMenu(self)
+
+        def check(menu, name, value, fn):
+            a = menu.addAction(name)
+            a.setCheckable(True)
+            a.setChecked(value)
+            a.triggered.connect(fn)
+            return a
+
+        m.addAction("返回待办" if self.reviewing else "总结 · 完成日历", self.switch_review)
+        m.addSeparator()
+        check(m, "始终置顶", self.cfg["pin"], self.pin)
+        check(m, "深色模式", self.cfg["dark"], self.theme)
+        opacity = m.addMenu("不透明度")
+        for n in [100, 90, 80, 70, 60]:
+            check(opacity, str(n) + "%", self.cfg["opacity"] == n, lambda _, n=n: self.opacity(n))
+        try:
+            check(m, "登录时启动", db.startup(), self.startup)
+        except OSError:
+            m.addAction("自启设置不可用").setEnabled(False)
+        m.addSeparator()
+        m.addAction(
+            "打开数据文件夹", lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(db.DATA)))
+        )
+        done = [t for t in self.tasks if t["done"]]
+        m.addAction("归档已完成（保留总结）", lambda: self.remove(done, archive=True)).setEnabled(
+            bool(done)
+        )
+        m.addSeparator()
+        m.addAction("最小化", self.showMinimized)
+        m.addAction("退出挂件", self.close)
+        m.exec_(self.banner.mapToGlobal(QPoint(self.banner.width() - 150, 44)))
+        m.deleteLater()
+
+    def startup(self, enabled):
+        try:
+            db.startup(enabled)
+        except OSError as e:
+            QMessageBox.warning(self, APP, str(e))
+
+    def theme(self):
+        self.cfg["dark"] = not self.cfg["dark"]
+        self.style_ui()
+        self.save()
+
+    def opacity(self, n):
+        self.cfg["opacity"] = n
+        self.setWindowOpacity(n / 100)
+        self.save()
+
+    def tick(self):
+        wake = db.DATA / "activate"
+        if wake.exists():
+            try:
+                wake.unlink()
+                self.reveal()
+            except OSError:
+                pass
+        now = datetime.now().strftime(FORMAT)
+        if now != self.minute:
+            self.minute = now
+            self.banner.update()
+            if (self.reviewing and self.review.today != date.today()) or (
+                not self.reviewing and any(t["due"] and not t["done"] for t in self.tasks)
+            ):
+                self.render()
+        due = [
+            t
+            for t in self.tasks
+            if not t["done"] and t["due"] and t["due"] <= now and not t["notified"]
+        ]
+        if due:
+            for t in due:
+                t["notified"] = True
+            self.save()
+            msg = "\n".join(t["text"] for t in due)
+            if self.tray.isVisible() and self.tray.supportsMessages():
+                self.tray.showMessage("待办提醒", msg, QSystemTrayIcon.Information, 10000)
+            else:
+                self.reveal()
+                alert = QMessageBox(self)
+                alert.setTextFormat(Qt.PlainText)
+                alert.setWindowTitle("待办提醒")
+                alert.setText(msg)
+                alert.setAttribute(Qt.WA_DeleteOnClose)
+                alert.open()
+
+
+def create_app():
+    if db.WINDOWS:
+        # Use the Unicode path directly, including on non-Chinese systems.
+        plugins = Path(sys.executable).parent / "PyQt5" / "Qt5" / "plugins"
+        if plugins.is_dir():
+            QApplication.setLibraryPaths([str(plugins)])
+    QApplication.setAttribute(Qt.AA_EnableHighDpiScaling)
+    QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps)
+    app = QApplication([sys.argv[0]])
+    app.setApplicationName("Daypin")
+    app.setApplicationDisplayName(APP)
+    app.setWindowIcon(QIcon(logo()))
+    QLocale.setDefault(QLocale(QLocale.Chinese, QLocale.China))
+    families = QFontDatabase().families()
+    font = QFont(
+        next(
+            (
+                f
+                for f in [
+                    "Microsoft YaHei UI",
+                    "Noto Sans CJK SC",
+                    "Microsoft YaHei",
+                    "WenQuanYi Micro Hei",
+                ]
+                if f in families
+            ),
+            "Sans Serif",
+        )
+    )
+    font.setPixelSize(14)
+    app.setFont(font)
+    return app
+
+
+def main():
+    app = create_app()
+    try:
+        db.DATA.mkdir(parents=True, exist_ok=True)
+        lock = QLockFile(str(db.DATA / "daypin.lock"))
+        lock.setStaleLockTime(0)
+        if not lock.tryLock(100):
+            if lock.error() == QLockFile.LockFailedError:
+                (db.DATA / "activate").touch()
+                return 0
+            raise OSError("无法锁定数据文件夹")
+        w = Widget()
+    except (OSError, ValueError, TypeError, AttributeError) as error:
+        QMessageBox.critical(
+            None, APP, "读取待办失败，已保留原文件。\n" + str(db.FILE) + "\n" + str(error)
+        )
+        return 1
+    w.show()
+    return app.exec_()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

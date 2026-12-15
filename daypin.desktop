@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=山间待办
+Name[en]=Daypin
+Comment=桌面待办清单与定时提醒
+Exec=/usr/bin/daypin
+Icon=daypin
+Terminal=false
+Categories=Utility;
+StartupWMClass=Daypin
