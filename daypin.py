@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 import sys
 from datetime import datetime, date
-from PyQt5.QtCore import Qt, QSize, QPoint, QRectF, QTimer, QDateTime, QLocale, QLockFile, QUrl
+from PyQt5.QtCore import Qt, QSize, QPoint, QRectF, QTimer, QDateTime, QLockFile, QUrl
 from PyQt5.QtGui import (
     QPainter,
     QPainterPath,
@@ -38,6 +38,8 @@ from PyQt5.QtWidgets import (
 )
 import storage as db
 from review import Review
+from language import Text
+from wechat import WeChat
 from art import LIGHT, DARK, BLUE, logo, landscape, symbol
 
 APP = "山间待办"
@@ -74,22 +76,12 @@ def button(icon, color, tip, func, size=19, box=30):
     return b
 
 
-def date_text(due):
-    d = datetime.strptime(due, FORMAT)
-    delta = (d.date() - datetime.now().date()).days
-    day = {0: "今天", 1: "明天", -1: "昨天"}.get(
-        delta, d.strftime("%m月%d日" if d.year == datetime.now().year else "%Y年%m月%d日")
-    )
-    return day + " " + due[-5:]
-
-
 class Banner(QWidget):
     def __init__(self, w):
         super().__init__()
         self.w = w
         self.drag = None
         self.setFixedHeight(144)
-        self.setToolTip("拖动可移动挂件，双击可折叠")
         self.mode = QToolButton(self)
         self.mode.setCursor(Qt.PointingHandCursor)
         self.mode.clicked.connect(w.switch_review)
@@ -101,12 +93,18 @@ class Banner(QWidget):
 
     def buttons(self):
         w = self.w
+        self.setToolTip(w.t("拖动可移动挂件，双击可折叠"))
         while self.bar.count():
             self.bar.takeAt(0).widget().deleteLater()
         self.mode.setVisible(not w.small)
-        self.mode.setText("‹  返回待办" if w.reviewing else "总结 ›")
-        self.mode.setToolTip("切换完成日历（Ctrl+H）")
-        self.mode.setGeometry(18 if w.reviewing else 141, 14, 90 if w.reviewing else 51, 27)
+        self.mode.setText(w.t("‹  返回待办") if w.reviewing else w.t("总结 ›"))
+        self.mode.setToolTip(w.t("切换完成日历（Ctrl+H）"))
+        if w.reviewing:
+            self.mode.setGeometry(18, 14, 85 if w.t.english else 90, 27)
+        elif w.t.english:
+            self.mode.setGeometry(128, 14, 68, 27)
+        else:
+            self.mode.setGeometry(141, 14, 51, 27)
         self.mode.setStyleSheet(
             f"QToolButton {{color:{w.accent};background:rgba(255,255,255,{28 if w.cfg['dark'] else 176});font-size:13px;font-weight:bold;border-radius:9px;}} QToolButton:hover {{background:{w.tint};}}"
         )
@@ -115,15 +113,21 @@ class Banner(QWidget):
             button(
                 "pinned" if pin else "pin",
                 w.accent if pin else w.muted,
-                "取消置顶" if pin else "始终置顶",
+                w.t("取消置顶") if pin else w.t("始终置顶"),
                 w.pin,
             )
         )
         self.bar.addWidget(
-            button("down" if w.small else "up", w.muted, "展开" if w.small else "折叠", w.fold, 17)
+            button(
+                "down" if w.small else "up",
+                w.muted,
+                w.t("展开") if w.small else w.t("折叠"),
+                w.fold,
+                17,
+            )
         )
-        self.bar.addWidget(button("dots", w.muted, "更多设置", w.menu, 18))
-        self.bar.addWidget(button("close", w.muted, "退出挂件", w.close, 16))
+        self.bar.addWidget(button("dots", w.muted, w.t("更多设置"), w.menu, 18))
+        self.bar.addWidget(button("close", w.muted, w.t("退出挂件"), w.close, 16))
         self.update()
 
     def resizeEvent(self, e):
@@ -176,23 +180,33 @@ class Banner(QWidget):
             p.drawText(x, y, s)
 
         if w.small:
-            draw(18, 34, "我的待办", 17, w.ink, True)
+            draw(18, 34, w.t("我的待办"), 16 if w.t.english else 17, w.ink, True)
             draw(
                 103,
                 34,
-                f"{n - done} 项待办" if done < n else "全部完成" if n else "暂无待办",
+                w.t("{count} 项待办", count=n - done)
+                if done < n
+                else w.t("全部完成")
+                if n
+                else w.t("暂无待办"),
                 13,
                 w.accent,
             )
             return
         if w.reviewing:
-            draw(22, 70, "完成日历", 24, w.ink, True)
+            draw(22, 70, w.t("完成日历"), 24, w.ink, True)
             draw(23, 95, w.review.summary, 13, w.accent)
             return
         symbol("calendar", w.muted, 16).paint(p, 23, 20, 16, 16)
-        draw(43, 33, f"{dt.month}月{dt.day}日  周" + "一二三四五六日"[dt.weekday()], 13, w.muted)
-        draw(22, 76, "我的待办", 27, w.ink, True)
-        draw(24, 104, f"已完成  {done} / {n}" if n else "今天想做点什么？", 13, w.accent)
+        draw(43, 33, w.t.day(dt, "banner"), 13, w.muted)
+        draw(22, 76, w.t("我的待办"), 27, w.ink, True)
+        draw(
+            24,
+            104,
+            w.t("已完成  {done} / {total}", done=done, total=n) if n else w.t("今天想做点什么？"),
+            13,
+            w.accent,
+        )
         p.setPen(Qt.NoPen)
         p.setBrush(QColor("#c9ddf4" if not w.cfg["dark"] else "#546888"))
         p.drawRoundedRect(QRectF(24, 116, 126, 5), 2.5, 2.5)
@@ -205,7 +219,6 @@ class Grip(QWidget):
     def __init__(self, w):
         super().__init__(w)
         self.setCursor(Qt.SizeFDiagCursor)
-        self.setToolTip("拖动调整大小")
         self.setFixedSize(20, 20)
         self.w = w
 
@@ -230,7 +243,7 @@ class TaskLabel(QLabel):
         self.setText(re.sub(r"(\S{12})(?=\S)", r"\1" + chr(8203), t["text"]))
         self.setWordWrap(True)
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        self.setToolTip("双击编辑")
+        self.setToolTip(w.t("双击编辑"))
         self.setStyleSheet("color:" + (w.dim if t["done"] else w.ink) + ";")
         font = QFont(w.font())
         font.setPixelSize(15)
@@ -246,10 +259,11 @@ class Widget(QWidget):
     def __init__(self):
         super().__init__()
         self.cfg, self.tasks, self.archive = db.read()
+        self.t = Text(self.cfg["language"])
+        self.setLocale(self.t.locale)
         self.reviewing = False
         self.review = Review(self)
         self.list_position = 0
-        self.setWindowTitle(APP)
         self.setWindowFlags(
             Qt.Window
             | Qt.FramelessWindowHint
@@ -279,15 +293,13 @@ class Widget(QWidget):
         self.entry = QLineEdit()
         self.entry.setMaxLength(500)
         self.entry.setAttribute(Qt.WA_InputMethodEnabled)
-        self.entry.setPlaceholderText("添加待办…")
-        self.entry.setAccessibleName("新待办")
         self.entry.returnPressed.connect(self.add)
         add.addWidget(self.entry, 1)
         self.schedule = button(
-            "calendar", self.muted, "添加带提醒的待办", lambda: self.edit(None), 18
+            "calendar", self.muted, self.t("添加带提醒的待办"), lambda: self.edit(None), 18
         )
         add.addWidget(self.schedule)
-        self.plus = button("plus", "white", "添加（Enter）", self.add, 20, 32)
+        self.plus = button("plus", "white", self.t("添加（Enter）"), self.add, 20, 32)
         self.plus.setObjectName("add")
         add.addWidget(self.plus)
         body.addWidget(self.composer)
@@ -308,10 +320,10 @@ class Widget(QWidget):
         self.resize(max(348, min(self.cfg["width"], 1200)), max(344, min(self.cfg["height"], 1600)))
         self.reposition()
         self.tray = QSystemTrayIcon(self.windowIcon(), self)
-        self.tray.setToolTip(APP)
         traymenu = QMenu(self)
-        traymenu.addAction("显示待办", self.reveal)
-        traymenu.addAction("退出", self.close)
+        self.show_action = traymenu.addAction("", self.reveal)
+        self.quit_action = traymenu.addAction("", self.close)
+        self.translate_controls()
         self.tray.setContextMenu(traymenu)
         self.tray.activated.connect(
             lambda reason: self.reveal()
@@ -321,6 +333,7 @@ class Widget(QWidget):
         self.tray.messageClicked.connect(self.reveal)
         if QSystemTrayIcon.isSystemTrayAvailable():
             self.tray.show()
+        self.wechat = WeChat(self)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
         self.timer.start(3000)
@@ -335,6 +348,40 @@ class Widget(QWidget):
             ("Ctrl+Shift+Z", self.undo_delete),
         ]:
             QShortcut(QKeySequence(seq), self, activated=fn)
+
+    def translate_notice(self):
+        if self.undo:
+            text = (
+                "已归档 {count} 项    ·    撤销"
+                if self.undo_archive
+                else "已删除 {count} 项    ·    撤销"
+            )
+            self.notice.setText(self.t(text, count=len(self.undo)))
+
+    def translate_controls(self):
+        name = self.t(APP)
+        self.setWindowTitle(name)
+        QApplication.setApplicationDisplayName(name)
+        self.entry.setPlaceholderText(self.t("添加待办…"))
+        self.entry.setAccessibleName(self.t("新待办"))
+        self.grip.setToolTip(self.t("拖动调整大小"))
+        for control, text in [(self.schedule, "添加带提醒的待办"), (self.plus, "添加（Enter）")]:
+            control.setToolTip(self.t(text))
+            control.setAccessibleName(self.t(text))
+        self.tray.setToolTip(name)
+        self.show_action.setText(self.t("显示待办"))
+        self.quit_action.setText(self.t("退出"))
+        self.translate_notice()
+
+    def set_language(self, code):
+        if code not in ("en", "zh") or code == self.cfg["language"]:
+            return
+        self.cfg["language"] = code
+        self.t = Text(code)
+        self.setLocale(self.t.locale)
+        self.translate_controls()
+        self.banner.buttons()
+        self.changed()
 
     def reposition(self):
         x, y = self.cfg["x"], self.cfg["y"]
@@ -424,13 +471,18 @@ class Widget(QWidget):
             db.save(self.cfg, self.tasks, self.archive)
             return True
         except OSError as error:
-            QMessageBox.critical(self, APP, "本次修改未保存，请检查磁盘及权限。\n" + str(error))
+            QMessageBox.critical(
+                self,
+                self.windowTitle(),
+                self.t("本次修改未保存，请检查磁盘及权限。") + "\n" + str(error),
+            )
             return False
         finally:
             self.saving = False
 
     def closeEvent(self, e):
         if self.save():
+            self.wechat.stop()
             self.tray.hide()
             e.accept()
             QApplication.quit()
@@ -502,7 +554,7 @@ class Widget(QWidget):
             button(
                 "check" if done else "circle",
                 self.accent if done else self.dim,
-                "恢复待办" if done else "标记完成",
+                self.t("恢复待办") if done else self.t("标记完成"),
                 lambda: self.toggle(t, "done"),
                 21,
                 32,
@@ -513,7 +565,7 @@ class Widget(QWidget):
         if t["due"] and not done:
             late = t["due"] <= datetime.now().strftime(FORMAT)
             color = self.warn if late else self.accent
-            text = ("已到期  " if late else "") + date_text(t["due"])
+            text = (self.t("已到期  ") if late else "") + self.t.due(t["due"])
             due = QPushButton(" " + text)
             due.setIcon(symbol("clock", color, 13))
             due.setIconSize(QSize(13, 13))
@@ -529,13 +581,13 @@ class Widget(QWidget):
                 button(
                     "favorite" if t["star"] else "star",
                     "#f5ad32" if t["star"] else self.dim,
-                    "取消星标" if t["star"] else "星标置前",
+                    self.t("取消星标") if t["star"] else self.t("星标置前"),
                     lambda: self.toggle(t, "star"),
                     18,
                     27,
                 )
             )
-        more = button("dots", self.dim, "编辑或删除", lambda: self.actions(t, more), 16, 26)
+        more = button("dots", self.dim, self.t("编辑或删除"), lambda: self.actions(t, more), 16, 26)
         box.addWidget(more)
         return row
 
@@ -561,20 +613,24 @@ class Widget(QWidget):
             box.addWidget(pic, 0, Qt.AlignHCenter)
             box.addSpacing(10)
             box.addWidget(
-                label("全部完成啦" if done else "还没有待办", self.ink, 16, True),
+                label(self.t("全部完成啦") if done else self.t("还没有待办"), self.ink, 16, True),
                 0,
                 Qt.AlignHCenter,
             )
             box.addSpacing(5)
             box.addWidget(
-                label("休息一下吧" if done else "在上方输入内容，按回车添加", self.muted, 13),
+                label(
+                    self.t("休息一下吧") if done else self.t("在上方输入内容，按回车添加"),
+                    self.muted,
+                    13,
+                ),
                 0,
                 Qt.AlignHCenter,
             )
             box.addSpacing(10)
         if done:
             box.addSpacing(9)
-            fold = QPushButton(f"  已完成  {len(done)}")
+            fold = QPushButton("  " + self.t("已完成") + "  " + str(len(done)))
             fold.setObjectName("fold")
             fold.setIcon(symbol("down" if self.cfg["expanded"] else "right", self.muted, 14))
             fold.setCursor(Qt.PointingHandCursor)
@@ -616,8 +672,8 @@ class Widget(QWidget):
 
     def actions(self, t, b):
         menu = QMenu(self)
-        edit = menu.addAction("编辑 / 提醒")
-        delete = menu.addAction("删除并移出总结" if t["done"] else "删除")
+        edit = menu.addAction(self.t("编辑 / 提醒"))
+        delete = menu.addAction(self.t("删除并移出总结") if t["done"] else self.t("删除"))
         action = menu.exec_(b.mapToGlobal(QPoint(0, b.height())))
         menu.deleteLater()
         if action == edit:
@@ -631,7 +687,8 @@ class Widget(QWidget):
         self.tasks = [t for t in self.tasks if id(t) not in ids]
         if archive:
             self.archive.extend(items)
-        self.notice.setText(f"{'已归档' if archive else '已删除'} {len(items)} 项    ·    撤销")
+        self.undo_archive = archive
+        self.translate_notice()
         self.notice.show()
         QTimer.singleShot(
             7000, lambda current=self.undo: self.notice.hide() if self.undo is current else None
@@ -650,19 +707,22 @@ class Widget(QWidget):
 
     def edit(self, t):
         d = QDialog(self)
-        d.setWindowTitle("编辑待办" if t else "添加待办")
+        d.setWindowTitle(self.t("编辑待办") if t else self.t("添加待办"))
         d.setMinimumWidth(334)
         v = layout(d, True, (18, 18, 18, 18), 12)
         text = QLineEdit(t["text"] if t else self.entry.text())
         text.setMaxLength(500)
-        text.setPlaceholderText("待办内容")
+        text.setPlaceholderText(self.t("待办内容"))
         v.addWidget(text)
-        enabled = QCheckBox("定时提醒")
+        enabled = QCheckBox(self.t("定时提醒"))
         enabled.setChecked(not t or bool(t["due"]))
         v.addWidget(enabled)
         when = QDateTimeEdit()
-        when.setDisplayFormat("yyyy-MM-dd   HH:mm")
+        when.setLocale(self.t.locale)
+        when.setDisplayFormat("MMM d, yyyy   HH:mm" if self.t.english else "yyyy-MM-dd   HH:mm")
         when.setCalendarPopup(True)
+        when.calendarWidget().setLocale(self.t.locale)
+        when.calendarWidget().setFirstDayOfWeek(Qt.Monday)
         when.setDateTime(
             QDateTime.fromString(t["due"], "yyyy-MM-dd HH:mm")
             if t and t["due"]
@@ -671,15 +731,17 @@ class Widget(QWidget):
         when.setEnabled(enabled.isChecked())
         enabled.toggled.connect(when.setEnabled)
         v.addWidget(when)
-        v.addWidget(label("挂件运行时提醒，退出后下次启动时补提醒。", self.muted, 12))
-        star = QCheckBox("星标置前")
+        hint = label(self.t("挂件运行时提醒，退出后下次启动时补提醒。"), self.muted, 12)
+        hint.setWordWrap(True)
+        v.addWidget(hint)
+        star = QCheckBox(self.t("星标置前"))
         star.setChecked(bool(t and t["star"]))
         v.addWidget(star)
         bottom = layout(None, gap=8)
         bottom.addStretch()
-        cancel = QPushButton("取消")
+        cancel = QPushButton(self.t("取消"))
         cancel.clicked.connect(d.reject)
-        ok = QPushButton("保存")
+        ok = QPushButton(self.t("保存"))
         ok.setObjectName("ok")
         ok.setDefault(True)
         ok.setEnabled(bool(text.text().strip()))
@@ -700,7 +762,7 @@ class Widget(QWidget):
             self.changed()
         d.deleteLater()
 
-    def menu(self):
+    def settings_menu(self):
         m = QMenu(self)
 
         def check(menu, name, value, fn):
@@ -710,36 +772,62 @@ class Widget(QWidget):
             a.triggered.connect(fn)
             return a
 
-        m.addAction("返回待办" if self.reviewing else "总结 · 完成日历", self.switch_review)
+        m.addAction(
+            self.t("返回待办") if self.reviewing else self.t("总结 · 完成日历"), self.switch_review
+        )
         m.addSeparator()
-        check(m, "始终置顶", self.cfg["pin"], self.pin)
-        check(m, "深色模式", self.cfg["dark"], self.theme)
-        opacity = m.addMenu("不透明度")
+        check(m, self.t("始终置顶"), self.cfg["pin"], self.pin)
+        check(m, self.t("深色模式"), self.cfg["dark"], self.theme)
+        wxname = "WeChat" if self.t.english else "微信"
+        wxstatus = {
+            "connected": ("已连接", "Connected"),
+            "expired": ("请重新绑定", "Reconnect"),
+            "disk": ("保存失败", "Save failed"),
+            "retry": ("重连中", "Reconnecting"),
+            "invalid": ("请检查凭据", "Check login"),
+        }.get(self.wechat.kind, ("绑定", "Connect"))
+        m.addAction(wxname + " · " + wxstatus[self.t.english], self.wechat.open_dialog)
+        language = m.addMenu("Language" if self.t.english else "语言 / Language")
+        for code, name in (("zh", "简体中文"), ("en", "English")):
+            check(
+                language,
+                name,
+                self.cfg["language"] == code,
+                lambda _, code=code: self.set_language(code),
+            )
+        opacity = m.addMenu(self.t("不透明度"))
         for n in [100, 90, 80, 70, 60]:
             check(opacity, str(n) + "%", self.cfg["opacity"] == n, lambda _, n=n: self.opacity(n))
         try:
-            check(m, "登录时启动", db.startup(), self.startup)
+            check(m, self.t("登录时启动"), db.startup(), self.startup)
         except OSError:
-            m.addAction("自启设置不可用").setEnabled(False)
+            m.addAction(self.t("自启设置不可用")).setEnabled(False)
         m.addSeparator()
         m.addAction(
-            "打开数据文件夹", lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(db.DATA)))
+            self.t("打开数据文件夹"),
+            lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(db.DATA))),
         )
         done = [t for t in self.tasks if t["done"]]
-        m.addAction("归档已完成（保留总结）", lambda: self.remove(done, archive=True)).setEnabled(
-            bool(done)
-        )
+        m.addAction(
+            self.t("归档已完成（保留总结）"), lambda: self.remove(done, archive=True)
+        ).setEnabled(bool(done))
         m.addSeparator()
-        m.addAction("最小化", self.showMinimized)
-        m.addAction("退出挂件", self.close)
-        m.exec_(self.banner.mapToGlobal(QPoint(self.banner.width() - 150, 44)))
+        m.addAction(self.t("最小化"), self.showMinimized)
+        m.addAction(self.t("退出挂件"), self.close)
+        return m
+
+    def menu(self):
+        m = self.settings_menu()
+        m.exec_(
+            self.banner.mapToGlobal(QPoint(self.banner.width() - m.sizeHint().width() - 10, 44))
+        )
         m.deleteLater()
 
     def startup(self, enabled):
         try:
             db.startup(enabled)
         except OSError as e:
-            QMessageBox.warning(self, APP, str(e))
+            QMessageBox.warning(self, self.windowTitle(), str(e))
 
     def theme(self):
         self.cfg["dark"] = not self.cfg["dark"]
@@ -752,6 +840,14 @@ class Widget(QWidget):
         self.save()
 
     def tick(self):
+        bind = db.DATA / "activate-wechat"
+        if bind.exists():
+            try:
+                bind.unlink()
+                self.reveal()
+                QTimer.singleShot(0, self.wechat.open_dialog)
+            except OSError:
+                pass
         wake = db.DATA / "activate"
         if wake.exists():
             try:
@@ -778,12 +874,12 @@ class Widget(QWidget):
             self.save()
             msg = "\n".join(t["text"] for t in due)
             if self.tray.isVisible() and self.tray.supportsMessages():
-                self.tray.showMessage("待办提醒", msg, QSystemTrayIcon.Information, 10000)
+                self.tray.showMessage(self.t("待办提醒"), msg, QSystemTrayIcon.Information, 10000)
             else:
                 self.reveal()
                 alert = QMessageBox(self)
                 alert.setTextFormat(Qt.PlainText)
-                alert.setWindowTitle("待办提醒")
+                alert.setWindowTitle(self.t("待办提醒"))
                 alert.setText(msg)
                 alert.setAttribute(Qt.WA_DeleteOnClose)
                 alert.open()
@@ -801,7 +897,6 @@ def create_app():
     app.setApplicationName("Daypin")
     app.setApplicationDisplayName(APP)
     app.setWindowIcon(QIcon(logo()))
-    QLocale.setDefault(QLocale(QLocale.Chinese, QLocale.China))
     families = QFontDatabase().families()
     font = QFont(
         next(
@@ -831,16 +926,21 @@ def main():
         lock.setStaleLockTime(0)
         if not lock.tryLock(100):
             if lock.error() == QLockFile.LockFailedError:
-                (db.DATA / "activate").touch()
+                request = "activate-wechat" if "--wechat" in sys.argv[1:] else "activate"
+                (db.DATA / request).touch()
                 return 0
             raise OSError("无法锁定数据文件夹")
         w = Widget()
     except (OSError, ValueError, TypeError, AttributeError) as error:
+        t = Text(db.saved_language())
+        detail = t(str(error)) if str(error) in db.READ_ERRORS else str(error)
         QMessageBox.critical(
-            None, APP, "读取待办失败，已保留原文件。\n" + str(db.FILE) + "\n" + str(error)
+            None, t(APP), t("读取待办失败，已保留原文件。") + "\n" + str(db.FILE) + "\n" + detail
         )
         return 1
     w.show()
+    if "--wechat" in sys.argv[1:]:
+        QTimer.singleShot(0, w.wechat.open_dialog)
     return app.exec_()
 
 

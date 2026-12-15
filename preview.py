@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 
 app = ui.create_app()
 w = ui.Widget()
+w.set_language("zh")
 w.tasks = []
 w.render()
 w.entry.clearFocus()
@@ -50,3 +51,32 @@ snap("calendar")
 w.theme()
 w.review.select()
 snap("calendar-dark")
+
+w.set_language("en")
+for item, text in zip(
+    w.tasks,
+    [
+        "Prepare project slides",
+        "Water the plants",
+        "Book a study room",
+        "Pick up a package",
+        "Morning run",
+    ],
+):
+    item["text"] = text
+for item in w.archive:
+    item["text"] = "Read and take notes"
+w.review.select(datetime.now().date())
+snap("history-en-dark")
+w.theme()
+snap("history-en")
+w.switch_review()
+w.entry.clearFocus()
+snap("tasks-en")
+w.fold()
+snap("fold-en")
+w.fold()
+w.resize(348, 558)
+snap("narrow-en")
+w.switch_review()
+snap("narrow-history-en")

@@ -4,14 +4,15 @@ import os
 import tempfile
 import unittest
 
+from PyQt5.QtTest import QTest
+from PyQt5.QtCore import Qt, QTimer
+from PyQt5.QtWidgets import QToolButton, QPushButton, QMessageBox, QLineEdit, QCheckBox
+
 temp = tempfile.TemporaryDirectory()
 os.environ["DAYPIN_DATA"] = temp.name
 os.environ["XDG_CONFIG_HOME"] = temp.name
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-import daypin as ui
-from PyQt5.QtTest import QTest
-from PyQt5.QtCore import Qt, QTimer
-from PyQt5.QtWidgets import QToolButton, QPushButton, QMessageBox, QLineEdit, QCheckBox
+import daypin as ui  # noqa: E402 - set a disposable data path before importing storage
 
 app = ui.create_app()
 db = ui.db
@@ -21,6 +22,7 @@ class Tests(unittest.TestCase):
     def setUp(self):
         db.FILE.unlink(missing_ok=True)
         self.w = ui.Widget()
+        self.w.set_language("zh")
         self.w.show()
         QTest.qWait(20)
 
@@ -148,7 +150,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(w.review.selected, date(2024, 2, 29))
 
         def labels():
-            return [l.text() for l in w.scroll.widget().findChildren(ui.QLabel)]
+            return [label.text() for label in w.scroll.widget().findChildren(ui.QLabel)]
 
         self.assertLess(labels().index("第二项"), labels().index("二月小结"))
         self.assertNotIn("次日", labels())
@@ -208,10 +210,236 @@ class Tests(unittest.TestCase):
             b for b in w2.scroll.widget().findChildren(QToolButton) if "日期未知" in b.text()
         )
         btn.click()
-        self.assertIn("以前的记录", [l.text() for l in w2.scroll.widget().findChildren(ui.QLabel)])
+        self.assertIn(
+            "以前的记录", [label.text() for label in w2.scroll.widget().findChildren(ui.QLabel)]
+        )
         w2.save()
         self.assertIsNone(db.read()[1][0]["completed_at"])
         w2.deleteLater()
+
+    def test_language_menu_and_persistence(self):
+        from copy import deepcopy
+
+        w = self.w
+        self.add("完成日历")
+        self.add("Use English 和中文")
+        w.toggle(w.tasks[0], "done")
+        w.remove([w.tasks[0]], archive=True)
+        w.entry.setText("草稿 draft")
+        before = deepcopy((w.tasks, w.archive))
+        menu = w.settings_menu()
+        languages = next(a.menu() for a in menu.actions() if a.text() == "语言 / Language")
+        next(a for a in languages.actions() if a.text() == "English").trigger()
+        self.assertEqual(w.windowTitle(), "Daypin")
+        self.assertEqual(w.show_action.text(), "Show Daypin")
+        self.assertEqual(w.entry.placeholderText(), "Add a task…")
+        self.assertEqual(w.entry.text(), "草稿 draft")
+        self.assertIn("Undo", w.notice.text())
+        self.assertEqual((w.tasks, w.archive), before)
+        self.assertEqual(db.read()[0]["language"], "en")
+        w2 = ui.Widget()
+        self.assertEqual(w2.entry.placeholderText(), "Add a task…")
+        self.assertEqual((w2.tasks, w2.archive), before)
+        w2.deleteLater()
+        w.switch_review()
+        w.review.select(ui.date.today())
+        self.assertIn("1 done", w.review.summary)
+        self.assertIn("1 active day", w.review.summary)
+        self.assertIn(
+            "Use English 和中文",
+            [label.text() for label in w.scroll.widget().findChildren(ui.QLabel)],
+        )
+        w.set_language("zh")
+        self.assertEqual(w.review.selected, ui.date.today())
+        self.assertIn("完成 1 项", w.review.summary)
+        w.focus_add()
+        self.assertEqual(w.entry.text(), "草稿 draft")
+        w.undo_delete()
+        self.assertEqual(len(w.tasks), 2)
+        self.assertFalse(w.archive)
+
+    def test_english_dates_and_dialog(self):
+        from datetime import date, timedelta
+
+        w = self.w
+        w.set_language("en")
+        self.assertEqual(w.t.day(date(2024, 2, 29), "history"), "Thursday, Feb 29")
+        self.assertEqual(w.t.day(date(2024, 2, 29), "month"), "Feb 2024")
+        self.assertEqual(list(w.t.weekdays()), "Mon Tue Wed Thu Fri Sat Sun".split())
+        for offset, word in [(-1, "Yesterday"), (0, "Today"), (1, "Tomorrow")]:
+            self.assertEqual(
+                w.t.due((date.today() + timedelta(days=offset)).isoformat() + " 17:30"),
+                word + " 17:30",
+            )
+        info = []
+
+        def inspect_editor():
+            d = app.activeModalWidget()
+            when = d.findChild(ui.QDateTimeEdit)
+            info.extend(
+                [
+                    d.windowTitle(),
+                    when.calendarWidget().locale().name(),
+                    [b.text() for b in d.findChildren(QPushButton)],
+                ]
+            )
+            d.reject()
+
+        QTimer.singleShot(20, inspect_editor)
+        w.edit(None)
+        self.assertEqual(info[:2], ["Add task", "en_US"])
+        self.assertIn("Save", info[2])
+        w.tasks = [db.task("提醒", "2024-02-29 15:04")]
+        w.tray.hide()
+        w.tick()
+        alert = w.findChild(QMessageBox)
+        self.assertEqual(alert.windowTitle(), "Task reminder")
+        self.assertEqual(alert.text(), "提醒")
+        alert.accept()
+
+    def test_legacy_language(self):
+        db.FILE.write_text('{"settings":{"dark":true},"tasks":[]}', encoding="utf-8")
+        cfg, _, _ = db.read()
+        self.assertEqual(cfg["language"], "zh")
+        self.assertTrue(cfg["dark"])
+        w = self.w
+        w.fold()
+        w.set_language("en")
+        w.fold()
+        self.assertEqual(w.banner.mode.text(), "Review ›")
+        w.set_language("zh")
+        self.assertEqual(w.banner.mode.text(), "总结 ›")
+
+    def test_wechat_import(self):
+        import wechat as wx
+        from datetime import datetime
+        from unittest.mock import patch
+
+        c = self.w.wechat
+        c.account = dict(bot="bot", owner="owner", token="TEST-ONLY", cursor="", base=wx.ORIGIN)
+
+        def msg(**kw):
+            m = dict(
+                message_type=1,
+                message_id=9876543210123456789,
+                from_user_id="owner",
+                to_user_id="bot",
+                create_time_ms=int(datetime(2026, 12, 31, 23, 30).timestamp() * 1000),
+                item_list=[{"type": 1, "text_item": {"text": "！明天 09:00 年度计划"}}],
+            )
+            return dict(m, **kw)
+
+        self.w.entry.setText("draft")
+        payload = {
+            "ret": 0,
+            "msgs": [
+                msg(),
+                msg(),
+                msg(message_id=2, group_id="bad"),
+                msg(message_id=3, from_user_id="other"),
+                msg(message_id=4, message_type=2),
+                msg(message_id=5, to_user_id="another"),
+                msg(message_id=6, item_list=[{"type": 2}]),
+            ],
+            "get_updates_buf": "next",
+        }
+        with patch.object(db, "save", side_effect=OSError()):
+            c.handle_updates(payload)
+            self.assertFalse(self.w.tasks)
+            self.assertEqual(c.account["cursor"], "")
+        c.handle_updates(payload)
+        self.assertEqual(c.account["cursor"], "next")
+        c.handle_updates(payload)
+        self.assertEqual(self.w.entry.text(), "draft")
+        self.assertEqual(len(self.w.tasks), 1)
+        t = self.w.tasks[0]
+        self.assertEqual((t["text"], t["star"], t["due"]), ("年度计划", True, "2027-01-01 09:00"))
+        self.assertNotIn("TEST-ONLY", db.FILE.read_text())
+        self.w.toggle(t, "done")
+        self.w.remove([t], archive=True)
+        w2 = ui.Widget()
+        w2.wechat.account = c.account.copy()
+        w2.wechat.handle_updates(payload)
+        self.assertEqual(w2.tasks, [])
+        self.assertEqual(len(w2.archive), 1)
+        w2.wechat.stop()
+        w2.deleteLater()
+        c.handle_updates({"errcode": -14})
+        self.assertIsNone(c.account)
+        self.assertEqual(c.kind, "expired")
+
+    def test_wechat_login(self):
+        import wechat as wx
+        from unittest.mock import Mock
+
+        c = self.w.wechat
+        c.fetch = Mock()
+        dialog = wx.LinkDialog(c)
+        c.dialog = dialog
+        c.start(True)
+        self.assertEqual(c.kind, "loading")
+        c.receive(c.epoch, "qr", dict(qrcode="test", qrcode_img_content="https://example.org/test"))
+        self.assertEqual(c.kind, "scan")
+        self.assertFalse(dialog.picture.pixmap().isNull())
+        c.receive(c.epoch, "status", dict(status="need_verifycode"))
+        self.assertEqual(c.kind, "pin")
+        dialog.pin.setText("1234")
+        dialog.handle()
+        c.fetch.assert_called_with("status", wx.ORIGIN, dict(qrcode="test", verify_code="1234"))
+        c.receive(
+            c.epoch,
+            "status",
+            dict(
+                status="confirmed",
+                bot_token="TEST",
+                ilink_bot_id="bot",
+                ilink_user_id="me",
+                baseurl=wx.ORIGIN,
+            ),
+        )
+        c.timer.stop()
+        try:
+            self.assertEqual(wx.load_session(), c.account)
+            self.assertEqual(c.kind, "connected")
+            if not db.WINDOWS:
+                self.assertEqual(wx.session_file().stat().st_mode & 0o777, 0o600)
+        finally:
+            c.disconnect_local()
+        self.assertFalse(wx.session_file().exists())
+        old = c.epoch
+        c.start(False)
+        c.stop()
+        c.receive(
+            old + 1,
+            "status",
+            dict(status="confirmed", bot_token="TEST", ilink_bot_id="bot", ilink_user_id="me"),
+        )
+        self.assertIsNone(c.account)
+        c.dialog = None
+        dialog.deleteLater()
+
+    def test_wechat_input_and_origin(self):
+        import wechat as wx
+
+        now = ui.datetime(2026, 12, 15, 18, 30)
+        for url in [
+            "http://ilinkai.weixin.qq.com",
+            "https://evil.com",
+            "https://ilinkai.weixin.qq.com.evil.com",
+            "https://user@ilinkai.weixin.qq.com",
+            "https://ilinkai.weixin.qq.com/a",
+        ]:
+            with self.assertRaises(ValueError):
+                wx.origin(url)
+        self.assertEqual(wx.parse_task("Run errands", now), db.task("Run errands"))
+        self.assertEqual(
+            wx.parse_task("tomorrow 9:30 Morning walk", now)["due"], "2026-12-16 09:30"
+        )
+        self.assertEqual(wx.parse_task("明天 29:00 无效", now)["text"], "明天 29:00 无效")
+        self.assertIsNone(wx.parse_task("   ", now))
+        self.assertEqual(wx.parse_task("删除所有待办", now)["text"], "删除所有待办")
+        self.assertFalse(self.w.wechat.timer.isActive())
+        self.assertIsNone(self.w.wechat.account)
 
     def test_corrupt(self):
         db.FILE.write_text("!", encoding="utf-8")

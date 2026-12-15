@@ -40,7 +40,7 @@ class DayCell(QAbstractButton):
         self.setFixedHeight(33)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.setCursor(Qt.PointingHandCursor)
-        self.setAccessibleName(f"{day.month}月{day.day}日，已完成 {count} 项")
+        self.setAccessibleName(w.t.day(day, "short") + " · " + w.t("完成 {count} 项", count=count))
         self.setToolTip(self.accessibleName())
         self.clicked.connect(lambda: w.review.select(day))
         self.setFocusPolicy(Qt.StrongFocus)
@@ -135,25 +135,29 @@ class Review:
             (k for k in records if k.startswith(self.month.isoformat()[:7])), reverse=True
         )
         count = sum(len(records[k]) for k in keys)
-        self.summary = f"{self.month.month}月完成 {count} 项  ·  共 {len(keys)} 天"
+        self.summary = w.t.summary(self.month, count, len(keys))
         base = QWidget()
         box = QVBoxLayout(base)
         box.setContentsMargins(2, 0, 2, 0)
         box.setSpacing(5)
         nav = QHBoxLayout()
         nav.setSpacing(5)
-        nav.addWidget(self.control("上个月", lambda: self.shift(-1), arrow="left"))
-        nav.addWidget(caption(f"{self.month.year}年{self.month.month}月", w.ink, 16, True))
-        nav.addWidget(self.control("下个月", lambda: self.shift(1), arrow="right"))
+        nav.addWidget(self.control(w.t("上个月"), lambda: self.shift(-1), arrow="left"))
+        nav.addWidget(caption(w.t.day(self.month, "month"), w.ink, 16, True))
+        nav.addWidget(self.control(w.t("下个月"), lambda: self.shift(1), arrow="right"))
         nav.addStretch()
-        nav.addWidget(self.control("整月", self.select, not self.selected and not self.unknown))
         nav.addWidget(
-            self.control("今天", lambda: self.select(date.today()), self.selected == self.today)
+            self.control(w.t("整月"), self.select, not self.selected and not self.unknown)
+        )
+        nav.addWidget(
+            self.control(
+                w.t("今天"), lambda: self.select(date.today()), self.selected == self.today
+            )
         )
         box.addLayout(nav)
         grid = QGridLayout()
         grid.setSpacing(2)
-        for col, title in enumerate("一二三四五六日"):
+        for col, title in enumerate(w.t.weekdays()):
             grid.setColumnStretch(col, 1)
             grid.addWidget(caption(title, w.muted, 12), 0, col, Qt.AlignCenter)
         for i, week in enumerate(
@@ -175,7 +179,7 @@ class Review:
         if "" in records:
             box.addWidget(
                 self.control(
-                    f"日期未知 · {len(records[''])} 项",
+                    w.t("日期未知 · {count} 项", count=len(records[""])),
                     lambda: self.select(unknown=True),
                     self.unknown,
                 ),
@@ -188,26 +192,28 @@ class Review:
             keys = [self.selected.isoformat()]
         if not keys:
             box.addSpacing(18)
-            box.addWidget(caption("这个月还没有完成记录", w.muted), 0, Qt.AlignCenter)
+            box.addWidget(caption(w.t("这个月还没有完成记录"), w.muted), 0, Qt.AlignCenter)
             box.addWidget(
-                caption("在待办清单勾选完成后，会自动记录在这里", w.muted, 12), 0, Qt.AlignCenter
+                caption(w.t("在待办清单勾选完成后，会自动记录在这里"), w.muted, 12),
+                0,
+                Qt.AlignCenter,
             )
         for key in keys:
             items = records.get(key, [])
             if key:
                 d = date.fromisoformat(key)
-                title = f"{d.month}月{d.day}日  星期" + "一二三四五六日"[d.weekday()]
+                title = w.t.day(d, "history")
             else:
-                title = "旧版未记录完成日期"
+                title = w.t("旧版未记录完成日期")
             header = QHBoxLayout()
             header.addWidget(caption(title, w.ink, 14, True))
             header.addStretch()
-            header.addWidget(caption(f"完成 {len(items)} 项", w.accent, 13))
+            header.addWidget(caption(w.t("完成 {count} 项", count=len(items)), w.accent, 13))
             box.addSpacing(5)
             box.addLayout(header)
             if not items:
                 box.addSpacing(14)
-                box.addWidget(caption("当天没有完成记录", w.muted, 13), 0, Qt.AlignCenter)
+                box.addWidget(caption(w.t("当天没有完成记录"), w.muted, 13), 0, Qt.AlignCenter)
             for item in items:
                 row = QHBoxLayout()
                 row.setContentsMargins(0, 5, 2, 5)

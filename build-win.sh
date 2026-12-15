@@ -3,7 +3,9 @@ set -eu
 : "${B:?B must point to the build directory containing py.zip and win/*.whl}"
 out="$B/Daypin"
 mkdir -p "$out/runtime"
-cp daypin.py storage.py review.py art.py "$out/runtime/"
+cp daypin.py storage.py review.py art.py language.py wechat.py "$out/runtime/"
+mkdir -p "$out/runtime/segno"
+cp segno/*.py segno/LICENSE "$out/runtime/segno/"
 python3 - "$B" <<'PY'
 from pathlib import Path
 from zipfile import ZipFile
@@ -30,5 +32,5 @@ echo '1 ICON "daypin.ico"' > "$B/icon.rc"
 x86_64-w64-mingw32-windres --preprocessor=cpp -I. -O coff -i "$B/icon.rc" -o "$B/icon.o"
 x86_64-w64-mingw32-ld -s --subsystem windows -e start "$B/launcher.o" "$B/icon.o" -L"$B/tools/usr/x86_64-w64-mingw32/lib" -lkernel32 -luser32 -o "$out/Daypin.exe"
 cp launcher.c daypin.ico build-win.sh LICENSE "$out/"
-if test -f README.md; then cp README.md "$out/使用说明.txt"; fi
+if test -f README.md; then cp README.md "$out/README.txt"; fi
 (cd "$B" && zip -qFSr "$OLDPWD/dist/Daypin-Windows-x64.zip" Daypin -x '*__pycache__*')

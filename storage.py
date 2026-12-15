@@ -16,13 +16,45 @@ DEFAULT_DATA = (
 DATA = Path(os.getenv("DAYPIN_DATA") or DEFAULT_DATA)
 FILE = DATA / "tasks.json"
 DEFAULT = dict(
-    dark=False, pin=True, expanded=True, opacity=100, width=400, height=558, x=None, y=None
+    language="zh",
+    wechat_seen=[],
+    dark=False,
+    pin=True,
+    expanded=True,
+    opacity=100,
+    width=400,
+    height=558,
+    x=None,
+    y=None,
 )
+
+
+READ_ERRORS = {
+    "无法锁定数据文件夹",
+    "清单格式错误",
+    "归档格式错误",
+    "待办格式错误",
+    "归档中含有未完成事项",
+}
+
+
+def initial_language():
+    from PyQt5.QtCore import QLocale
+
+    return "en" if QLocale.system().language() == QLocale.English else "zh"
+
+
+def saved_language():
+    try:
+        code = json.loads(FILE.read_text(encoding="utf-8")).get("settings", {}).get("language")
+    except (OSError, ValueError, AttributeError):
+        return initial_language()
+    return code if code in ("en", "zh") else "zh"
 
 
 def read():
     if not FILE.exists():
-        return DEFAULT.copy(), [], []
+        return dict(DEFAULT, language=initial_language()), [], []
     data = json.loads(FILE.read_text(encoding="utf-8"))
     if not isinstance(data, dict) or not isinstance(data.get("tasks"), list):
         raise ValueError("清单格式错误")
@@ -30,6 +62,11 @@ def read():
     for k, v in data.get("settings", {}).items():
         if k in settings and (type(v) is type(settings[k]) or (k in ("x", "y") and type(v) is int)):
             settings[k] = v
+    if settings["language"] not in ("zh", "en"):
+        settings["language"] = "zh"
+    settings["wechat_seen"] = [
+        key for key in settings["wechat_seen"][-1024:] if isinstance(key, str) and len(key) == 64
+    ]
     archive = data.get("archive", [])
     if not isinstance(archive, list):
         raise ValueError("归档格式错误")

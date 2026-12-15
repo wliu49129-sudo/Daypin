@@ -10,3 +10,6 @@ build/
 tasks.json
 daypin.lock
 *.log
+private/
+*.session
+tasks-*.json
