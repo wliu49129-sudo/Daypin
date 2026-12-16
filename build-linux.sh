@@ -3,7 +3,7 @@ set -eu
 base=$(mktemp -d)
 root="$base/package"
 mkdir -p "$base/app" "$root"/{DEBIAN,usr/bin,usr/share/{applications,icons/hicolor/256x256/apps,doc/daypin}} dist
-cp daypin.py storage.py review.py art.py language.py wechat.py LICENSE "$base/app/"
+cp daypin.py storage.py review.py art.py language.py wechat.py quotes.py LICENSE "$base/app/"
 mkdir -p "$base/app/segno"
 cp segno/*.py segno/LICENSE "$base/app/segno/"
 cat > "$base/app/__main__.py" <<'PY'
@@ -28,7 +28,7 @@ install -m644 README.md "$root/usr/share/doc/daypin/"
 install -m644 LICENSE "$root/usr/share/doc/daypin/copyright"
 cat > "$root/DEBIAN/control" <<'EOF'
 Package: daypin
-Version: 1.3.0
+Version: 1.3.2
 Architecture: all
 Maintainer: Daypin <daypin@localhost>
 Section: utils

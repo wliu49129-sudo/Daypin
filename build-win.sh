@@ -3,7 +3,7 @@ set -eu
 : "${B:?B must point to the build directory containing py.zip and win/*.whl}"
 out="$B/Daypin"
 mkdir -p "$out/runtime"
-cp daypin.py storage.py review.py art.py language.py wechat.py "$out/runtime/"
+cp daypin.py storage.py review.py art.py language.py wechat.py quotes.py "$out/runtime/"
 mkdir -p "$out/runtime/segno"
 cp segno/*.py segno/LICENSE "$out/runtime/segno/"
 python3 - "$B" <<'PY'

@@ -93,6 +93,26 @@ def symbol(name, color, size=20):
             12,
             2.4,
         )
+    elif name == "refresh":
+        p.drawArc(QRectF(3.7, 3.7, 16.6, 16.6), 30 * 16, 275 * 16)
+        line(15, 8, 20, 8, 20, 3)
+    elif name == "external":
+        line(5, 19, 18, 6)
+        line(7, 6, 18, 6, 18, 17)
+    elif name == "quote":
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(color))
+        for x in (2, 13):
+            path = QPainterPath()
+            path.moveTo(x, 15)
+            path.cubicTo(x, 8, x + 2, 5, x + 8, 4)
+            path.lineTo(x + 8, 7)
+            path.quadTo(x + 4, 8, x + 4, 12)
+            path.lineTo(x + 8, 12)
+            path.lineTo(x + 8, 20)
+            path.lineTo(x, 20)
+            path.closeSubpath()
+            p.drawPath(path)
     elif name == "plus":
         p.setPen(pen(color, 2.3))
         line(5, 12, 19, 12)

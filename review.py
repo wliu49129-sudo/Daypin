@@ -129,7 +129,15 @@ class Review:
 
     def build(self):
         w = self.w
-        self.today = date.today()
+        today = date.today()
+        if today != self.today and not self.unknown:
+            # Follow Today or the current month, but leave older history in view.
+            if self.selected == self.today:
+                self.selected = today
+                self.month = today.replace(day=1)
+            elif not self.selected and self.month == self.today.replace(day=1):
+                self.month = today.replace(day=1)
+        self.today = today
         records = by_day(w.tasks, w.archive)
         keys = sorted(
             (k for k in records if k.startswith(self.month.isoformat()[:7])), reverse=True

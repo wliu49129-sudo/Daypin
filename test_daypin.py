@@ -198,12 +198,96 @@ class Tests(unittest.TestCase):
         self.assertIn("完成 1 项", w2.review.summary)
         w2.deleteLater()
 
+    def test_midnight(self):
+        from datetime import datetime
+        from unittest.mock import patch
+
+        w = self.w
+        last = datetime(2026, 12, 31, 23, 59, 59, 750000)
+        first = datetime(2027, 1, 1)
+        old, fresh = db.task("同名"), db.task("同名")
+        db.toggle_done(old, last)
+        pending = db.task("保留提醒", "2027-01-01 07:00")
+        pending["star"] = True
+        w.tasks = [old, pending]
+        w.entry.setText("未提交的草稿")
+        with patch.object(ui, "datetime") as clock, patch.object(ui, "date") as day:
+            clock.now.return_value = last
+            day.today.return_value = last.date()
+            w.minute = None
+            w.tick()
+            self.assertEqual(w.midnight.interval(), 250)
+            self.assertTrue(w.midnight.isActive())
+            self.assertEqual(w.tasks, [old, pending])
+            menu = w.settings_menu()
+            clock.now.return_value = first
+            day.today.return_value = first.date()
+            db.toggle_done(fresh, first)
+            w.tasks.append(fresh)
+            w.midnight.timeout.emit()
+            self.assertEqual(w.tasks, [pending, fresh])
+            self.assertTrue(pending["star"])
+            self.assertFalse(pending["notified"])
+            self.assertEqual(w.entry.text(), "未提交的草稿")
+            self.assertEqual(w.quote.current, ui.quote_for(first.date()))
+            next(a for a in menu.actions() if "归档已完成" in a.text()).trigger()
+            menu.deleteLater()
+            w.tick()
+            self.assertEqual(w.archive, [old])
+            self.assertEqual(db.read()[1:], ([pending, fresh], [old]))
+            self.assertEqual(
+                db.by_day(w.tasks, w.archive), {"2026-12-31": [old], "2027-01-01": [fresh]}
+            )
+
+    def test_restart_and_wake(self):
+        from datetime import datetime, timedelta
+        from unittest.mock import patch
+
+        now = datetime.now()
+        past = [db.task(str(n)) for n in range(3)]
+        for item in past:
+            db.toggle_done(item, now - timedelta(days=1))
+        db.save(self.w.cfg, past, [])
+        w = ui.Widget()
+        w.show()
+        QTest.qWait(20)
+        self.assertEqual(db.read()[1:], ([], past))
+        self.assertIn(
+            "还没有待办", [label.text() for label in w.scroll.widget().findChildren(ui.QLabel)]
+        )
+        fresh = db.task("今天完成")
+        db.toggle_done(fresh, now)
+        w.tasks.append(fresh)
+        w.switch_review()
+        w.review.select(now.date())
+        later = now + timedelta(days=35)
+        with patch.object(ui, "datetime") as clock, patch("review.date", wraps=ui.date) as day:
+            clock.now.return_value = later
+            day.today.return_value = later.date()
+            w.tick()
+            self.assertEqual(w.review.selected, later.date())
+            self.assertEqual(w.review.month, later.date().replace(day=1))
+            self.assertEqual(db.read()[1:], ([], past + [fresh]))
+        w.deleteLater()
+
+    def test_undo_across_midnight(self):
+        from datetime import datetime, timedelta
+
+        w = self.w
+        old = db.task("昨天完成")
+        db.toggle_done(old, datetime.now() - timedelta(days=1))
+        w.tasks = [old]
+        w.remove([old])
+        w.undo_delete()
+        self.assertEqual(db.read()[1:], ([], [old]))
+
     def test_undated(self):
         db.FILE.write_text(
             '{"tasks":[{"done":true,"text":"以前的记录","due":"2023-01-01 00:00"}]}',
             encoding="utf-8",
         )
         w2 = ui.Widget()
+        w2.tick()
         w2.switch_review()
         self.assertIn("完成 0 项", w2.review.summary)
         btn = next(
@@ -214,7 +298,8 @@ class Tests(unittest.TestCase):
             "以前的记录", [label.text() for label in w2.scroll.widget().findChildren(ui.QLabel)]
         )
         w2.save()
-        self.assertIsNone(db.read()[1][0]["completed_at"])
+        self.assertFalse(db.read()[1])
+        self.assertIsNone(db.read()[2][0]["completed_at"])
         w2.deleteLater()
 
     def test_language_menu_and_persistence(self):
@@ -440,6 +525,85 @@ class Tests(unittest.TestCase):
         self.assertEqual(wx.parse_task("删除所有待办", now)["text"], "删除所有待办")
         self.assertFalse(self.w.wechat.timer.isActive())
         self.assertIsNone(self.w.wechat.account)
+
+    def test_quote_cycle(self):
+        from datetime import date, datetime, timedelta
+        from unittest.mock import patch
+        from urllib.parse import urlsplit
+
+        w = self.w
+        q = w.quote
+        self.assertTrue(q.isVisible())
+        self.assertEqual(len(set(t.text for t in ui.QUOTES)), len(ui.QUOTES))
+        for t in ui.QUOTES:
+            self.assertEqual(urlsplit(t.url).hostname, "paper.people.com.cn")
+            self.assertTrue(t.url.startswith("https://"))
+            date.fromisoformat(t.published)
+        today = date.today()
+        self.assertEqual(q.current, ui.quote_for(today))
+        self.assertEqual(q.current, ui.quote_for(today + timedelta(days=len(ui.QUOTES))))
+        self.add("保存清单")
+        w.entry.setText("未提交的草稿")
+        w.entry.setFocus()
+        QTest.mouseClick(q.next_button, Qt.LeftButton)
+        self.assertEqual(q.current, ui.quote_for(today, 1))
+        self.assertEqual(w.entry.text(), "未提交的草稿")
+        self.assertEqual([t["text"] for t in w.tasks], ["保存清单"])
+        with patch.object(ui.QDesktopServices, "openUrl", return_value=True) as launch:
+            q.source.click()
+            launch.assert_called_once_with(ui.QUrl(q.current.url))
+        restored = ui.Widget()
+        self.assertEqual(q.current, restored.quote.current)
+        restored.deleteLater()
+        w.minute = "2028-02-28 23:59"
+        with patch.object(ui, "date") as fake_day, patch.object(ui, "datetime") as fake_time:
+            fake_day.today.return_value = date(2028, 2, 29)
+            fake_time.now.return_value = datetime(2028, 2, 29, 0, 0)
+            w.tick()
+            self.assertEqual(q.current, ui.quote_for(date(2028, 2, 29), 1))
+            q.next_button.click()
+            w.tick()
+            self.assertEqual(q.current, ui.quote_for(date(2028, 2, 29), 2))
+        w.tick()
+        self.assertEqual(q.current, ui.quote_for(today, 2))
+        self.assertEqual(w.entry.text(), "未提交的草稿")
+
+    def test_quote_visibility(self):
+        w = self.w
+        quote = w.quote
+        w.resize(348, 344)
+        QTest.qWait(10)
+        for _ in ui.QUOTES:
+            quote.next_button.click()
+            QTest.qWait(3)
+            label = quote.text
+            self.assertGreaterEqual(label.height(), label.heightForWidth(label.width()))
+            self.assertGreater(w.scroll.height(), 65)
+        w.theme()
+        w.fold()
+        self.assertFalse(quote.isVisible())
+        w.fold()
+        self.assertTrue(quote.isVisible())
+        self.assertEqual(w.banner.height(), 84)
+        w.switch_review()
+        self.assertFalse(quote.isVisible())
+        self.assertEqual(w.banner.height(), 110)
+        w.switch_review()
+        self.assertTrue(quote.isVisible())
+        w.set_language("en")
+        self.assertFalse(quote.isVisible())
+        self.assertEqual(w.banner.height(), 144)
+        self.assertFalse(any(a.text() == "显示每日金句" for a in w.settings_menu().actions()))
+        w.set_language("zh")
+        menu = w.settings_menu()
+        action = next(a for a in menu.actions() if a.text() == "显示每日金句")
+        action.trigger()
+        self.assertFalse(quote.isVisible())
+        self.assertFalse(db.read()[0]["daily_quote"])
+        action.trigger()
+        self.assertTrue(quote.isVisible())
+        w.resize(400, 558)
+        self.assertEqual(w.banner.height(), 144)
 
     def test_corrupt(self):
         db.FILE.write_text("!", encoding="utf-8")

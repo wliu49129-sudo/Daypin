@@ -17,6 +17,8 @@ DATA = Path(os.getenv("DAYPIN_DATA") or DEFAULT_DATA)
 FILE = DATA / "tasks.json"
 DEFAULT = dict(
     language="zh",
+    daily_quote=True,
+    quote_offset=0,
     wechat_seen=[],
     dark=False,
     pin=True,
@@ -116,6 +118,23 @@ def toggle_done(task, now=None):
     task["completed_at"] = (
         (now or datetime.now()).strftime("%Y-%m-%d %H:%M:%S") if task["done"] else None
     )
+
+
+def archive_before(tasks, archive, today):
+    """Keep only open items and today's or later completions on the checklist."""
+    cutoff = today.isoformat()
+    keep, past = [], []
+    for item in tasks:
+        # Legacy completions without a timestamp remain under "日期未知" in Review.
+        if item["done"] and (item["completed_at"] or "")[:10] < cutoff:
+            past.append(item)
+        else:
+            keep.append(item)
+    if not past:
+        return False
+    archive.extend(past)
+    tasks[:] = keep
+    return True
 
 
 def by_day(tasks, archive):

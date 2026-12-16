@@ -4,7 +4,8 @@
 from pathlib import Path
 import re
 import sys
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
+from math import ceil
 from PyQt5.QtCore import Qt, QSize, QPoint, QRectF, QTimer, QDateTime, QLockFile, QUrl
 from PyQt5.QtGui import (
     QPainter,
@@ -40,6 +41,7 @@ import storage as db
 from review import Review
 from language import Text
 from wechat import WeChat
+from quotes import QUOTES, quote_for
 from art import LIGHT, DARK, BLUE, logo, landscape, symbol
 
 APP = "山间待办"
@@ -74,6 +76,96 @@ def button(icon, color, tip, func, size=19, box=30):
     b.setCursor(Qt.PointingHandCursor)
     b.clicked.connect(lambda checked=False: func())
     return b
+
+
+class QuoteLabel(QLabel):
+    # Some Qt styles keep the single-line minimum when changing text in place.
+    def fit_lines(self):
+        if self.width() >= 200:
+            self.setMinimumHeight(0)
+            self.setMinimumHeight(self.heightForWidth(self.width()))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if event.size().width() != event.oldSize().width():
+            self.fit_lines()
+
+
+class QuoteBar(QFrame):
+    def __init__(self, window):
+        super().__init__()
+        self.w = window
+        self.setObjectName("quoteBar")
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        box = layout(self, margins=(11, 7, 8, 6), gap=7)
+        self.mark = QLabel()
+        self.mark.setFixedSize(17, 21)
+        box.addWidget(self.mark, 0, Qt.AlignTop)
+        lines = layout(None, True, gap=2)
+        box.addLayout(lines, 1)
+        self.text = QuoteLabel()
+        self.text.setTextFormat(Qt.PlainText)
+        self.text.setWordWrap(True)
+        self.text.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        self.text.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        lines.addWidget(self.text)
+        row = layout(None, gap=3)
+        lines.addLayout(row)
+        self.source = QToolButton()
+        self.source.setObjectName("quoteSource")
+        self.source.setCursor(Qt.PointingHandCursor)
+        self.source.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.source.setLayoutDirection(Qt.RightToLeft)
+        self.source.setIconSize(QSize(12, 12))
+        self.source.clicked.connect(self.open_source)
+        row.addWidget(self.source)
+        row.addStretch()
+        self.next_button = QToolButton()
+        self.next_button.setObjectName("quoteNext")
+        self.next_button.setText("换一句")
+        self.next_button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.next_button.setIconSize(QSize(13, 13))
+        self.next_button.setCursor(Qt.PointingHandCursor)
+        self.next_button.setToolTip("换一句，明天自动更新")
+        self.next_button.clicked.connect(self.advance)
+        row.addWidget(self.next_button)
+        self.refresh_style()
+
+    def refresh_style(self):
+        w = self.w
+        self.setStyleSheet(f"""
+            QFrame#quoteBar {{background:{w.soft};border-radius:12px;}}
+            QLabel {{font-size:14px;color:{w.ink};}}
+            QToolButton {{font-size:12px; padding:2px 4px;border-radius:6px;}}
+            QToolButton#quoteSource {{color:{w.muted};}}
+            QToolButton#quoteNext {{color:{w.accent};}}
+            QToolButton:hover {{background:{w.tint};}}
+        """)
+        self.mark.setPixmap(symbol("quote", w.accent, 17).pixmap(17, 17))
+        self.source.setIcon(symbol("external", w.muted, 12))
+        self.next_button.setIcon(symbol("refresh", w.accent, 13))
+
+    def refresh(self):
+        self.setVisible(not self.w.t.english and not self.w.reviewing and self.w.cfg["daily_quote"])
+        self.current = quote_for(date.today(), self.w.cfg["quote_offset"])
+        self.text.setStyleSheet("font-size:13px" if len(self.current.text) > 22 else "")
+        self.text.setText(self.current.text)
+        self.text.fit_lines()
+        self.w.update_banner_height()
+        self.source.setText("人民日报 · " + self.current.published.replace("-", "."))
+        title = "查看《人民日报》原文 · " + self.current.title
+        self.source.setToolTip(title)
+        self.source.setAccessibleName(title)
+
+    def open_source(self):
+        url = QUrl(self.current.url)
+        if not QDesktopServices.openUrl(url):
+            QMessageBox.information(self.w, "原文链接", self.current.title + "\n" + url.toString())
+
+    def advance(self):
+        self.w.cfg["quote_offset"] = (self.w.cfg["quote_offset"] + 1) % len(QUOTES)
+        self.refresh()
+        self.w.save()
 
 
 class Banner(QWidget):
@@ -199,6 +291,11 @@ class Banner(QWidget):
             return
         symbol("calendar", w.muted, 16).paint(p, 23, 20, 16, 16)
         draw(43, 33, w.t.day(dt, "banner"), 13, w.muted)
+        if self.height() < 100:
+            draw(22, 68, w.t("我的待办"), 21, w.ink, True)
+            if n:
+                draw(122, 67, f"{done} / {n}", 13, w.accent)
+            return
         draw(22, 76, w.t("我的待办"), 27, w.ink, True)
         draw(
             24,
@@ -314,6 +411,9 @@ class Widget(QWidget):
         self.notice.clicked.connect(self.undo_delete)
         self.notice.hide()
         body.addWidget(self.notice)
+        self.quote = QuoteBar(self)
+        body.addWidget(self.quote)
+        self.quote.refresh()
         self.grip = Grip(self)
         self.grip.raise_()
         self.render()
@@ -334,6 +434,10 @@ class Widget(QWidget):
         if QSystemTrayIcon.isSystemTrayAvailable():
             self.tray.show()
         self.wechat = WeChat(self)
+        self.midnight = QTimer(self)
+        self.midnight.setSingleShot(True)
+        self.midnight.setTimerType(Qt.PreciseTimer)
+        self.midnight.timeout.connect(self.tick)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
         self.timer.start(3000)
@@ -380,6 +484,7 @@ class Widget(QWidget):
         self.t = Text(code)
         self.setLocale(self.t.locale)
         self.translate_controls()
+        self.quote.refresh()
         self.banner.buttons()
         self.changed()
 
@@ -433,6 +538,7 @@ class Widget(QWidget):
         QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical {{height:0;}}
         """)
         if hasattr(self, "banner"):
+            self.quote.refresh_style()
             self.banner.buttons()
             self.schedule.setIcon(symbol("calendar", self.muted, 18))
             self.render()
@@ -452,7 +558,20 @@ class Widget(QWidget):
         p.setBrush(QColor(self.bg))
         p.drawRoundedRect(QRectF(self.rect().adjusted(7, 7, -7, -7)), 18, 18)
 
+    def update_banner_height(self):
+        if self.small:
+            height = 56
+        elif self.reviewing:
+            height = 110
+        elif not self.quote.isHidden() and self.height() < 420:
+            height = 84
+        else:
+            height = 144
+        if self.banner.height() != height:
+            self.banner.setFixedHeight(height)
+
     def resizeEvent(self, e):
+        self.update_banner_height()
         self.grip.move(self.width() - 28, self.height() - 28)
         self.debounce.start(400)
 
@@ -506,8 +625,8 @@ class Widget(QWidget):
         if self.small:
             self.fold()
         self.reviewing = not self.reviewing
-        self.banner.setFixedHeight(110 if self.reviewing else 144)
         self.composer.setVisible(not self.reviewing)
+        self.quote.refresh()
         self.banner.buttons()
         if self.reviewing:
             self.list_position = self.scroll.verticalScrollBar().value()
@@ -530,7 +649,6 @@ class Widget(QWidget):
             self.small = False
             self.setMaximumHeight(16777215)
             self.setMinimumHeight(344)
-            self.banner.setFixedHeight(110 if self.reviewing else 144)
             self.body.show()
             self.grip.show()
             self.resize(self.width(), self.cfg["height"])
@@ -683,10 +801,14 @@ class Widget(QWidget):
 
     def remove(self, items, archive=False):
         ids = {id(t) for t in items}
-        self.undo = [(i, t) for i, t in enumerate(self.tasks) if id(t) in ids]
+        # A menu may have stayed open while midnight moved its items into history.
+        removed = [(i, t) for i, t in enumerate(self.tasks) if id(t) in ids]
+        if not removed:
+            return
+        self.undo = removed
         self.tasks = [t for t in self.tasks if id(t) not in ids]
         if archive:
-            self.archive.extend(items)
+            self.archive.extend(t for _, t in removed)
         self.undo_archive = archive
         self.translate_notice()
         self.notice.show()
@@ -701,6 +823,7 @@ class Widget(QWidget):
             self.archive = [t for t in self.archive if id(t) not in ids]
             for i, t in self.undo:
                 self.tasks.insert(i, t)
+            db.archive_before(self.tasks, self.archive, date.today())
             self.undo = None
             self.notice.hide()
             self.changed()
@@ -778,6 +901,8 @@ class Widget(QWidget):
         m.addSeparator()
         check(m, self.t("始终置顶"), self.cfg["pin"], self.pin)
         check(m, self.t("深色模式"), self.cfg["dark"], self.theme)
+        if not self.t.english:
+            check(m, "显示每日金句", self.cfg["daily_quote"], self.show_daily_quote)
         wxname = "WeChat" if self.t.english else "微信"
         wxstatus = {
             "connected": ("已连接", "Connected"),
@@ -829,6 +954,11 @@ class Widget(QWidget):
         except OSError as e:
             QMessageBox.warning(self, self.windowTitle(), str(e))
 
+    def show_daily_quote(self, enabled):
+        self.cfg["daily_quote"] = enabled
+        self.quote.refresh()
+        self.save()
+
     def theme(self):
         self.cfg["dark"] = not self.cfg["dark"]
         self.style_ui()
@@ -855,14 +985,27 @@ class Widget(QWidget):
                 self.reveal()
             except OSError:
                 pass
-        now = datetime.now().strftime(FORMAT)
+        clock = datetime.now()
+        now = clock.strftime(FORMAT)
+        # Recalculate against local wall time after sleep, clock or timezone changes.
+        if now != self.minute or not self.midnight.isActive():
+            tomorrow = (clock + timedelta(days=1)).replace(
+                hour=0, minute=0, second=0, microsecond=0
+            )
+            self.midnight.start(max(1, ceil((tomorrow.timestamp() - clock.timestamp()) * 1000)))
         if now != self.minute:
+            new_day = self.minute is None or self.minute[:10] != now[:10]
             self.minute = now
-            self.banner.update()
-            if (self.reviewing and self.review.today != date.today()) or (
-                not self.reviewing and any(t["due"] and not t["done"] for t in self.tasks)
-            ):
+            if new_day:
+                today = clock.date()
+                if db.archive_before(self.tasks, self.archive, today):
+                    self.save()
+                self.quote.refresh()
                 self.render()
+            elif not self.reviewing and any(t["due"] and not t["done"] for t in self.tasks):
+                self.render()
+            else:
+                self.banner.update()
         due = [
             t
             for t in self.tasks
