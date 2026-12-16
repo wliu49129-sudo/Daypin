@@ -400,6 +400,10 @@ class Widget(QWidget):
         self.plus.setObjectName("add")
         add.addWidget(self.plus)
         body.addWidget(self.composer)
+        self.carry_notice = QLabel()
+        self.carry_notice.setObjectName("carryNotice")
+        self.carry_notice.setWordWrap(True)
+        body.addWidget(self.carry_notice)
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(QFrame.NoFrame)
@@ -515,6 +519,8 @@ class Widget(QWidget):
         self.setStyleSheet(f"""
         QWidget {{color:{self.ink};background:transparent;}}
         QFrame#composer {{background:{self.soft};border:1px solid {self.line};border-radius:12px;}}
+        QLabel#carryNotice {{color:{self.accent};background:{self.soft};
+            border-radius:8px;padding:5px 9px;font-size:13px;}}
         QCheckBox::indicator {{width:14px;height:14px;border:1px solid {self.dim};border-radius:4px;background:{self.soft};}}
         QCheckBox::indicator:checked {{background:{BLUE};border:3px solid {self.tint};width:10px;height:10px;}}
         QLineEdit {{border:none;selection-background-color:{BLUE};selection-color:white;}}
@@ -663,7 +669,7 @@ class Widget(QWidget):
             self.setFixedHeight(70)
         self.banner.buttons()
 
-    def row(self, t):
+    def row(self, t, *, carried=False):
         row = QFrame()
         row.setObjectName("row")
         box = layout(row, margins=(0, 10, 0, 10), gap=4)
@@ -679,7 +685,11 @@ class Widget(QWidget):
             )
         )
         info = layout(None, True, gap=3)
-        info.addWidget(TaskLabel(self, t))
+        title = layout(None, gap=6)
+        title.addWidget(TaskLabel(self, t), 1)
+        if carried:
+            title.addWidget(label(self.t("已顺延"), self.accent, 12), 0, Qt.AlignVCenter)
+        info.addLayout(title)
         if t["due"] and not done:
             late = t["due"] <= datetime.now().strftime(FORMAT)
             color = self.warn if late else self.accent
@@ -713,6 +723,7 @@ class Widget(QWidget):
         self.banner.update()
         before = self.scroll.verticalScrollBar().value()
         if self.reviewing:
+            self.carry_notice.hide()
             self.replace_content(self.review.build(), before)
             return
         content = QWidget()
@@ -720,10 +731,16 @@ class Widget(QWidget):
         ordered = db.order(self.tasks)
         todo = [t for t in ordered if not t["done"]]
         done = [t for t in ordered if t["done"]]
+        today = date.today().isoformat()
+        carried_count = 0
         self.rows = {}
         for t in todo:
-            self.rows[id(t)] = self.row(t)
+            carried = t.get("created_on", today) < today
+            carried_count += carried
+            self.rows[id(t)] = self.row(t, carried=carried)
             box.addWidget(self.rows[id(t)])
+        self.carry_notice.setText(self.t("已顺延 {count} 项未完成待办", count=carried_count))
+        self.carry_notice.setVisible(carried_count > 0)
         if not todo:
             box.addStretch()
             pic = QLabel()
@@ -998,7 +1015,12 @@ class Widget(QWidget):
             self.minute = now
             if new_day:
                 today = clock.date()
-                if db.archive_before(self.tasks, self.archive, today):
+                archived = db.archive_before(self.tasks, self.archive, today)
+                undated = [t for t in self.tasks if "created_on" not in t]
+                for t in undated:
+                    # Start tracking legacy tasks from the first day this version sees them.
+                    t["created_on"] = today.isoformat()
+                if archived or undated:
                     self.save()
                 self.quote.refresh()
                 self.render()

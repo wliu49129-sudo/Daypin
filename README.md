@@ -1,4 +1,4 @@
-# 山间待办 · Daypin 1.3.2
+# 山间待办 · Daypin 1.3.3
 
 面向 Linux 和 Windows 的中英双语桌面待办挂件。按回车快速添加待办，设置提醒，勾选完成后可以在日历里回顾每天做过的事。本地清单无需注册。可选的微信接收功能需本人扫码绑定。
 
@@ -13,7 +13,7 @@ Daypin is a local-first desktop task list for Linux and Windows. Use **⋯ → �
 - **Windows 10/11 x64** — Extract the entire ZIP and run Daypin.exe. Keep the runtime folder beside it.
 - **Ubuntu / Debian** — Install the .deb package and search for Daypin. On other Linux desktops, install Python 3 and PyQt5, then run `python3 Daypin-Linux`.
 - **Tasks** — Type a task and press Enter. Use the calendar icon for a reminder, the star for priority, and the circle to mark a task complete. Double-click the task to edit it.
-- **History** — At local midnight, Daypin archives past completions and carries over unfinished tasks and reminders. It catches up on wake or launch. Click Review or press Ctrl+H to view completions by date. Deleting a task removes its history entry.
+- **History** — At local midnight, Daypin archives past completions. Unfinished tasks stay on the list with a Carried over badge and keep their original reminders. Daypin catches up on wake or launch. Click Review or press Ctrl+H to view completions by date. Deleting a task removes its history entry.
 - **Backup** — Use ⋯ → Open data folder. Quit Daypin before copying tasks.json. There is no cloud sync.
 
 [GPL-3.0](LICENSE)
@@ -48,6 +48,7 @@ Daypin is a local-first desktop task list for Linux and Windows. Use **⋯ → �
 - 点击顶部“总结”或按 Ctrl+H。默认列出本月完成的事项，按完成时间从新到旧排列。用月份两侧的箭头翻月。圆点表示当天有完成记录，点击日期查看当天的事项和时间。“整月”恢复整月列表，“今天”回到今天。按 Esc 或点“返回待办”退出总结。
 - 完成时间取勾选时的本地时间。取消勾选会撤回该条记录，再次勾选按新的时间计入。修改已完成事项的文字也会更新总结。
 - 每天 24:00（次日 00:00）按电脑本地时间自动归档此前的完成项。未完成事项、星标和提醒保留。休眠或关机错过零点时，唤醒或启动后自动补归档。点“总结”按完成日期查看记录，旧版缺少完成时间的记录保留在“日期未知”。
+- 未完成事项自动顺延，清单顶部显示顺延数量，相关事项旁标记「已顺延」。原有提醒时间照常，旧版待办从更新后首次打开的当天开始记录顺延。
 - 在“⋯”中选择“归档已完成（保留总结）”，也可提前归档。单独删除事项会同时从总结移除。按 Ctrl+Shift+Z 可撤销最近一次手动操作，往日完成项只恢复到总结。
 - 旧版只记录完成状态。升级时仍在清单中的已完成事项显示在“日期未知”中，不计入任何月份。旧版已删除的数据无法恢复。请退出旧版后再启动新版，之后不要用旧版写入同一份清单。
 

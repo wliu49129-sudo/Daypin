@@ -28,7 +28,7 @@ install -m644 README.md "$root/usr/share/doc/daypin/"
 install -m644 LICENSE "$root/usr/share/doc/daypin/copyright"
 cat > "$root/DEBIAN/control" <<'EOF'
 Package: daypin
-Version: 1.3.2
+Version: 1.3.3
 Architecture: all
 Maintainer: Daypin <daypin@localhost>
 Section: utils

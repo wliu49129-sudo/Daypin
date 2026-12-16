@@ -3,7 +3,7 @@ import os
 import sys
 import tempfile
 from pathlib import Path
-from datetime import datetime
+from datetime import date, datetime
 
 WINDOWS = sys.platform == "win32"
 HOME = Path.home()
@@ -81,6 +81,8 @@ def read():
             datetime.strptime(task["due"], "%Y-%m-%d %H:%M")
         if task.setdefault("completed_at", None) is not None:
             datetime.strptime(task["completed_at"], "%Y-%m-%d %H:%M:%S")
+        if "created_on" in task:
+            datetime.strptime(task["created_on"], "%Y-%m-%d")
     if any(not t["done"] for t in archive):
         raise ValueError("归档中含有未完成事项")
     return settings, data["tasks"], archive
@@ -109,8 +111,16 @@ def save(settings, tasks, archive):
         path.unlink(missing_ok=True)
 
 
-def task(text, due=None):
-    return dict(text=text, done=False, completed_at=None, star=False, due=due, notified=False)
+def task(text, due=None, *, created_on=None):
+    return dict(
+        text=text,
+        created_on=(created_on or date.today()).isoformat(),
+        done=False,
+        completed_at=None,
+        star=False,
+        due=due,
+        notified=False,
+    )
 
 
 def toggle_done(task, now=None):

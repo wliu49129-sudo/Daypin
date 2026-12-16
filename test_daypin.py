@@ -207,7 +207,7 @@ class Tests(unittest.TestCase):
         first = datetime(2027, 1, 1)
         old, fresh = db.task("同名"), db.task("同名")
         db.toggle_done(old, last)
-        pending = db.task("保留提醒", "2027-01-01 07:00")
+        pending = db.task("保留提醒", "2027-01-01 07:00", created_on=last.date())
         pending["star"] = True
         w.tasks = [old, pending]
         w.entry.setText("未提交的草稿")
@@ -219,6 +219,7 @@ class Tests(unittest.TestCase):
             self.assertEqual(w.midnight.interval(), 250)
             self.assertTrue(w.midnight.isActive())
             self.assertEqual(w.tasks, [old, pending])
+            self.assertTrue(w.carry_notice.isHidden())
             menu = w.settings_menu()
             clock.now.return_value = first
             day.today.return_value = first.date()
@@ -228,6 +229,11 @@ class Tests(unittest.TestCase):
             self.assertEqual(w.tasks, [pending, fresh])
             self.assertTrue(pending["star"])
             self.assertFalse(pending["notified"])
+            self.assertFalse(w.carry_notice.isHidden())
+            self.assertEqual(w.carry_notice.text(), "已顺延 1 项未完成待办")
+            self.assertIn(
+                "已顺延", [label.text() for label in w.rows[id(pending)].findChildren(ui.QLabel)]
+            )
             self.assertEqual(w.entry.text(), "未提交的草稿")
             self.assertEqual(w.quote.current, ui.quote_for(first.date()))
             next(a for a in menu.actions() if "归档已完成" in a.text()).trigger()
@@ -238,6 +244,38 @@ class Tests(unittest.TestCase):
             self.assertEqual(
                 db.by_day(w.tasks, w.archive), {"2026-12-31": [old], "2027-01-01": [fresh]}
             )
+
+    def test_legacy_carry_over_after_restart(self):
+        from datetime import datetime, timedelta
+        from unittest.mock import patch
+
+        now = datetime.now()
+        later = now + timedelta(days=3)
+        legacy = db.task("旧版待办")
+        del legacy["created_on"]
+        db.save(self.w.cfg, [legacy], [])
+        w = ui.Widget()
+        w.tick()
+        self.assertTrue(w.carry_notice.isHidden())
+        self.assertEqual(db.read()[1][0]["created_on"], now.date().isoformat())
+        w.deleteLater()
+        with patch.object(ui, "datetime") as clock, patch.object(ui, "date") as day:
+            clock.now.return_value = later
+            day.today.return_value = later.date()
+            w = ui.Widget()
+            w.tick()
+            w.set_language("en")
+            self.assertEqual(w.carry_notice.text(), "1 carried over from earlier days")
+            w.switch_review()
+            self.assertTrue(w.carry_notice.isHidden())
+            w.switch_review()
+            self.assertFalse(w.carry_notice.isHidden())
+            item = w.tasks[0]
+            w.toggle(item, "done")
+            self.assertTrue(w.carry_notice.isHidden())
+            w.toggle(item, "done")
+            self.assertFalse(w.carry_notice.isHidden())
+            w.deleteLater()
 
     def test_restart_and_wake(self):
         from datetime import datetime, timedelta
@@ -516,7 +554,9 @@ class Tests(unittest.TestCase):
         ]:
             with self.assertRaises(ValueError):
                 wx.origin(url)
-        self.assertEqual(wx.parse_task("Run errands", now), db.task("Run errands"))
+        self.assertEqual(
+            wx.parse_task("Run errands", now), db.task("Run errands", created_on=now.date())
+        )
         self.assertEqual(
             wx.parse_task("tomorrow 9:30 Morning walk", now)["due"], "2026-12-16 09:30"
         )

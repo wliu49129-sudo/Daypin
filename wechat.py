@@ -200,7 +200,7 @@ def parse_task(text, when):
             text = body
         except (ValueError, OverflowError):
             pass
-    task = db.task(text, due)
+    task = db.task(text, due, created_on=when.date())
     task["star"] = star
     return task
 

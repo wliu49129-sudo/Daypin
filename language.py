@@ -26,6 +26,8 @@ EN = {
     "双击编辑": "Double-click to edit",
     "添加待办…": "Add a task…",
     "新待办": "New task",
+    "已顺延 {count} 项未完成待办": "{count} carried over from earlier days",
+    "已顺延": "Carried over",
     "添加带提醒的待办": "Add a task with a reminder",
     "添加（Enter）": "Add (Enter)",
     "显示待办": "Show Daypin",
